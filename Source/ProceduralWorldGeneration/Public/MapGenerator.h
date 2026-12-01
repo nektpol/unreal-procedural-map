@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NoiseMap.h"
 #include "GameFramework/Actor.h"
 #include "MapGenerator.generated.h"
 
@@ -23,18 +24,18 @@ public:
 #endif
 
 private:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true", ClampMin = "10"))
 	int32 MapWidth = 100;
 	
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true", ClampMin = "10"))
 	int32 MapHeight = 100;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true", ClampMin = "10"))
+	float CellSize = 10.f;
+	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
-	float NoiseScale = 20.0f;
-	
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation",meta = (AllowPrivateAccess = "true", ClampMin = "0.01"))
-	float CellSize = 100.0f;
-	
-	UPROPERTY(EditAnywhere, Category = "Map Generation")
+	FNoiseMapGenerationParameters GenerationParameters;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
 	bool bAutoGenerate = true;
 };

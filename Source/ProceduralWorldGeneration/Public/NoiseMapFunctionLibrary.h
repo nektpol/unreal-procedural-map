@@ -15,10 +15,10 @@ class UNoiseMapFunctionLibrary : public UBlueprintFunctionLibrary
 public:
 
 	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
-	static FNoiseMap GenerateNoiseMap(int32 Width, int32 Height, float Scale);
+	static FNoiseMap GenerateNoiseMap(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters);
 
 	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
-	static UTexture2D* GenerateNoiseTexture(int32 Width, int32 Height, float Scale);
+	static UTexture2D* GenerateNoiseTexture(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters);
 
 	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
 	static UTexture2D* GenerateTextureFromNoiseMap(const FNoiseMap& NoiseMap);

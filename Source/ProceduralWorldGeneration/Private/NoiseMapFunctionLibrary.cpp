@@ -2,14 +2,14 @@
 
 #include "NoiseMapFunctionLibrary.h"
 
-FNoiseMap UNoiseMapFunctionLibrary::GenerateNoiseMap(int32 Width, int32 Height, float Scale)
+FNoiseMap UNoiseMapFunctionLibrary::GenerateNoiseMap(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters)
 {
-	return FNoiseMap::GenerateNoiseMap(Width, Height, Scale);
+	return FNoiseMap::GenerateNoiseMap(Width, Height, GenerationParameters);
 }
 
-UTexture2D* UNoiseMapFunctionLibrary::GenerateNoiseTexture(int32 Width, int32 Height, float Scale)
+UTexture2D* UNoiseMapFunctionLibrary::GenerateNoiseTexture(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters)
 {
-	return FNoiseMap::GenerateNoiseTexture(Width, Height, Scale);
+	return FNoiseMap::GenerateNoiseTexture(Width, Height, GenerationParameters);
 }
 
 UTexture2D* UNoiseMapFunctionLibrary::GenerateTextureFromNoiseMap(const FNoiseMap& NoiseMap)

@@ -3,30 +3,71 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Engine/Texture2D.h"
 #include "NoiseMap.generated.h"
 
+class UTexture2D;
+
 USTRUCT(BlueprintType)
-struct FNoiseMap
+struct PROCEDURALWORLDGENERATION_API FNoiseMapGenerationParameters
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    int32 Seed = 0;
+    
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0.0001"))
+    float Scale = 20.0f;
+    
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "1"))
+    int32 Octaves = 1;
+    
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0.0", ClampMax = "1.0"))
+    float Persistence = 0.5f;
+    
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "1.0"))
+    float Lacunarity = 2.0f;
+    
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    FVector2D Offset = FVector2D::ZeroVector;
+    
+    FNoiseMapGenerationParameters() = default;
+    
+    FNoiseMapGenerationParameters(const int32 InSeed,const float InScale,const int32 InOctaves,const float InPersistence,const float InLacunarity,const FVector2D InOffset)
+        : Seed(InSeed), Scale(InScale), Octaves(InOctaves), Persistence(InPersistence), Lacunarity(InLacunarity), Offset(InOffset)
+    {
+        Validate();
+    }
+    
+    void Validate()
+    {
+        Scale = FMath::Max(0.0001f, Scale);
+        Octaves = FMath::Max(Octaves, 1);
+        Persistence = FMath::Clamp(Persistence, 0.0f, 1.0f);
+        Lacunarity = FMath::Max(Lacunarity, 1.0f);
+    }
+    
+};
+
+USTRUCT(BlueprintType)
+struct PROCEDURALWORLDGENERATION_API FNoiseMap
 {
     GENERATED_BODY()
 
 public:
-
+    
     int32 GetWidth() const { return Width; }
     int32 GetHeight() const { return Height; }
-
     TArray<float> GetValues() const { return Values; }
     TArray<FColor> GetColors() const { return Colors; }
-
     const TArray<float>& GetValuesRef() const { return Values; }
     const TArray<FColor>& GetColorsRef() const { return Colors; }
-
+    const FNoiseMapGenerationParameters& GetGenerationParameters() const { return GenerationParameters;}
+    
     // Default constructor
     FNoiseMap() = default;
 
     // Empty initialized noise map
-    FNoiseMap(const int32 InWidth, const int32 InHeight)
+    FNoiseMap(const int32 InWidth, const int32 InHeight, FNoiseMapGenerationParameters InGenerationParameters)
     {
         const int64 Num = static_cast<int64>(InWidth) * InHeight;
 
@@ -37,248 +78,41 @@ public:
 
         Width = InWidth;
         Height = InHeight;
+        
+        InGenerationParameters.Validate();
+        GenerationParameters = InGenerationParameters;
 
         Values.Init(0.0f, static_cast<int32>(Num));
         Colors.Init(FColor::Black, static_cast<int32>(Num));
     }
+    
+    bool IsValidCoordinate(const int32 X, const int32 Y) const;
 
-    // Noise map from existing values
-    FNoiseMap(
-        const int32 InWidth,
-        const int32 InHeight,
-        TArray<float> InValues)
-    {
-        const int64 Num = static_cast<int64>(InWidth) * InHeight;
+    float Value(const int32 X, const int32 Y) const;
+    float ColorValue(const int32 X, const int32 Y) const;
 
-        if (InWidth <= 0 || InHeight <= 0 ||
-            Num > MAX_int32 || InValues.Num() != Num)
-        {
-            return;
-        }
+    FColor GetColor(const int32 X, const int32 Y) const;
 
-        Width = InWidth;
-        Height = InHeight;
+    static FNoiseMap GenerateNoiseMap(const int32 MapWidth, const int32 MapHeight, const FNoiseMapGenerationParameters& InGenerationParameters);
+    
+    UTexture2D* GenerateTexture() const;
 
-        Values = MoveTemp(InValues);
+    static UTexture2D* GenerateNoiseTexture(const int32 MapWidth, const int32 MapHeight,const FNoiseMapGenerationParameters& InGenerationParameters);
 
-        GenerateColors();
-    }
+    void GenerateColors();
 
-    // Noise map from existing values and colors
-    FNoiseMap(
-        const int32 InWidth,
-        const int32 InHeight,
-        TArray<float> InValues,
-        TArray<FColor> InColors)
-    {
-        const int64 Num = static_cast<int64>(InWidth) * InHeight;
-
-        if (InWidth <= 0 || InHeight <= 0 ||
-            Num > MAX_int32 ||
-            InValues.Num() != Num ||
-            InColors.Num() != Num)
-        {
-            return;
-        }
-
-        Width = InWidth;
-        Height = InHeight;
-
-        Values = MoveTemp(InValues);
-        Colors = MoveTemp(InColors);
-    }
-
-    bool IsValidCoordinate(const int32 X, const int32 Y) const
-    {
-        return X >= 0 && X < Width &&
-               Y >= 0 && Y < Height;
-    }
-
-    float Value(const int32 X, const int32 Y) const
-    {
-        if (!IsValidCoordinate(X, Y))
-        {
-            return 0.0f;
-        }
-
-        return Values[GetIndex(X, Y)];
-    }
-
-    float ColorValue(const int32 X, const int32 Y) const
-    {
-        if (!IsValidCoordinate(X, Y))
-        {
-            return 0.0f;
-        }
-
-        return Colors[GetIndex(X, Y)].R / 255.0f;
-    }
-
-    FColor GetColor(const int32 X, const int32 Y) const
-    {
-        if (!IsValidCoordinate(X, Y))
-        {
-            return FColor::Black;
-        }
-
-        return Colors[GetIndex(X, Y)];
-    }
-
-    static FNoiseMap GenerateNoiseMap(
-        const int32 MapWidth,
-        const int32 MapHeight,
-        const float Scale)
-    {
-        FNoiseMap NoiseMap(MapWidth, MapHeight);
-
-        if (!NoiseMap.IsValid())
-        {
-            return FNoiseMap();
-        }
-
-        const float ClampedScale = FMath::Max(Scale, 0.0001f);
-
-        for (int32 Y = 0; Y < MapHeight; Y++)
-        {
-            for (int32 X = 0; X < MapWidth; X++)
-            {
-                const float SampleX = X / ClampedScale;
-                const float SampleY = Y / ClampedScale;
-
-                const float PerlinValue = FMath::PerlinNoise2D(
-                    FVector2D(SampleX, SampleY)
-                );
-
-                const float NoiseValue = (PerlinValue + 1.0f) * 0.5f;
-
-                NoiseMap.SetValueAndColor(
-                    X,
-                    Y,
-                    NoiseValue,
-                    NoiseToColor(NoiseValue)
-                );
-            }
-        }
-
-        return NoiseMap;
-    }
-
-    UTexture2D* GenerateTexture() const
-    {
-        if (!IsValid() || !IsInGameThread())
-        {
-            return nullptr;
-        }
-
-        const TConstArrayView64<uint8> ImageData(
-            reinterpret_cast<const uint8*>(Colors.GetData()),
-            static_cast<int64>(Colors.Num()) * sizeof(FColor)
-        );
-
-        UTexture2D* Texture = UTexture2D::CreateTransient(
-            Width,
-            Height,
-            PF_B8G8R8A8,
-            NAME_None,
-            ImageData
-        );
-
-        if (!Texture)
-        {
-            return nullptr;
-        }
-
-        Texture->SRGB = false;
-        Texture->Filter = TF_Nearest;
-
-        Texture->AddressX = TA_Clamp;
-        Texture->AddressY = TA_Clamp;
-
-        Texture->UpdateResource();
-
-        return Texture;
-    }
-
-    static UTexture2D* GenerateNoiseTexture(
-        const int32 MapWidth,
-        const int32 MapHeight,
-        const float Scale)
-    {
-        const FNoiseMap NoiseMap = GenerateNoiseMap(
-            MapWidth,
-            MapHeight,
-            Scale
-        );
-
-        return NoiseMap.GenerateTexture();
-    }
-
-    void GenerateColors()
-    {
-        Colors.SetNumUninitialized(Values.Num());
-
-        for (int32 Index = 0; Index < Values.Num(); Index++)
-        {
-            Colors[Index] = NoiseToColor(Values[Index]);
-        }
-    }
-
-    bool IsValid() const
-    {
-        const int64 Num = static_cast<int64>(Width) * Height;
-
-        return Width > 0 &&
-               Height > 0 &&
-               Num <= MAX_int32 &&
-               Values.Num() == Num &&
-               Colors.Num() == Num;
-    }
+    bool IsValid() const;
 
 private:
 
-    int32 GetIndex(const int32 X, const int32 Y) const
-    {
-        return Y * Width + X;
-    }
+    int32 GetIndex(const int32 X, const int32 Y) const;
+    
+    void SetValue(const int32 X, const int32 Y, const float InValue);
+    void SetValueAndColor(const int32 X, const int32 Y, const float InValue, const FColor InColor);
+    
+    void Normalize();
 
-    void SetValue(
-        const int32 X,
-        const int32 Y,
-        const float InValue)
-    {
-        if (!IsValidCoordinate(X, Y))
-        {
-            return;
-        }
-
-        Values[GetIndex(X, Y)] = InValue;
-    }
-
-    void SetValueAndColor(
-        const int32 X,
-        const int32 Y,
-        const float InValue,
-        const FColor InColor)
-    {
-        if (!IsValidCoordinate(X, Y))
-        {
-            return;
-        }
-
-        const int32 Index = GetIndex(X, Y);
-
-        Values[Index] = InValue;
-        Colors[Index] = InColor;
-    }
-
-    static FColor NoiseToColor(const float NoiseValue)
-    {
-        const uint8 Gray = FMath::RoundToInt(
-            FMath::Clamp(NoiseValue, 0.0f, 1.0f) * 255.0f
-        );
-
-        return FColor(Gray, Gray, Gray, 255);
-    }
+    static FColor NoiseToColor(const float NoiseValue);
 
     UPROPERTY()
     TArray<float> Values;
@@ -291,4 +125,7 @@ private:
 
     UPROPERTY()
     TArray<FColor> Colors;
+    
+    UPROPERTY()
+    FNoiseMapGenerationParameters GenerationParameters;
 };

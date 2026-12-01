@@ -23,7 +23,8 @@ void AMapGenerator::PostEditChangeProperty(
 
 	if (PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapWidth) ||
 		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapHeight) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, NoiseScale))
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, CellSize) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, GenerationParameters))
 	{
 		if (PropertyChangedEvent.ChangeType & EPropertyChangeType::Interactive)
 		{
