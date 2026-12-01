@@ -3,9 +3,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "DrawType.h"
 #include "NoiseMap.h"
 #include "GameFramework/Actor.h"
 #include "MapGenerator.generated.h"
+
+class UTerrainPalette;
 
 UCLASS()
 class PROCEDURALWORLDGENERATION_API AMapGenerator : public AActor
@@ -38,4 +41,10 @@ private:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
 	bool bAutoGenerate = true;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
+	ENoiseDrawType DrawType = ENoiseDrawType::Grayscale;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite,Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UTerrainPalette> TerrainPalette;
 };

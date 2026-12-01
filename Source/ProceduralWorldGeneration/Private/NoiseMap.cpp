@@ -97,7 +97,7 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeigh
 	return NoiseMap;
 }
 
-UTexture2D* FNoiseMap::GenerateTexture() const
+UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB) const
 {
 	if (!IsValid() || !IsInGameThread())
 	{
@@ -113,7 +113,7 @@ UTexture2D* FNoiseMap::GenerateTexture() const
 		return nullptr;
 	}
 
-	Texture->SRGB = false;
+	Texture->SRGB = bSRGB;
 	Texture->Filter = TF_Nearest;
 
 	Texture->AddressX = TA_Clamp;
@@ -139,6 +139,40 @@ void FNoiseMap::GenerateColors()
 	{
 		Colors[Index] = NoiseToColor(Values[Index]);
 	}
+}
+
+void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes)
+{
+    if (!IsValid() || TerrainTypes.IsEmpty())
+    {
+        return;
+    }
+
+    TArray<FTerrainType> SortedTerrainTypes = TerrainTypes;
+
+    SortedTerrainTypes.StableSort(
+        [](const FTerrainType& A, const FTerrainType& B)
+        {
+            return A.HeightThreshold < B.HeightThreshold;
+        }
+    );
+
+    for (int32 Index = 0; Index < Values.Num(); Index++)
+    {
+        const float TerrainHeight = Values[Index];
+
+        // Fallback to the highest terrain region
+        Colors[Index] = SortedTerrainTypes.Last().Color;
+
+        for (const FTerrainType& TerrainType : SortedTerrainTypes)
+        {
+            if (TerrainHeight <= TerrainType.HeightThreshold)
+            {
+                Colors[Index] = TerrainType.Color;
+                break;
+            }
+        }
+    }
 }
 
 bool FNoiseMap::IsValid() const

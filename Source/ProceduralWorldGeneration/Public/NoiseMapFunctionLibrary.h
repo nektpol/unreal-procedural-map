@@ -7,6 +7,8 @@
 #include "NoiseMap.h"
 #include "NoiseMapFunctionLibrary.generated.h"
 
+class UTerrainPalette;
+
 UCLASS()
 class UNoiseMapFunctionLibrary : public UBlueprintFunctionLibrary
 {
@@ -34,4 +36,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Procedural Generation|Noise")
 	static void GetNoiseMapDimensions(const FNoiseMap& NoiseMap, int32& Width, int32& Height);
+	
+	UFUNCTION(BlueprintCallable,Category = "Procedural Generation|Noise")
+	static void GenerateTerrainColors(UPARAM(ref) FNoiseMap& NoiseMap,const UTerrainPalette* TerrainPalette);
+
+	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
+	static UTexture2D* GenerateColoredNoiseTexture(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters, const UTerrainPalette* TerrainPalette);
+
+	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
+	static UTexture2D* GenerateColoredTextureFromNoiseMap(const FNoiseMap& NoiseMap, const UTerrainPalette* TerrainPalette);
 };

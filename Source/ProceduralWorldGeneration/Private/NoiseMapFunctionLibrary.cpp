@@ -2,6 +2,8 @@
 
 #include "NoiseMapFunctionLibrary.h"
 
+#include "TerrainPalette.h"
+
 FNoiseMap UNoiseMapFunctionLibrary::GenerateNoiseMap(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters)
 {
 	return FNoiseMap::GenerateNoiseMap(Width, Height, GenerationParameters);
@@ -36,4 +38,42 @@ void UNoiseMapFunctionLibrary::GetNoiseMapDimensions(const FNoiseMap& NoiseMap, 
 {
 	Width = NoiseMap.GetWidth();
 	Height = NoiseMap.GetHeight();
+}
+
+void UNoiseMapFunctionLibrary::GenerateTerrainColors(FNoiseMap& NoiseMap, const UTerrainPalette* TerrainPalette)
+{
+	if (!TerrainPalette)
+	{
+		return;
+	}
+
+	NoiseMap.GenerateColors(TerrainPalette->TerrainTypes);
+}
+
+UTexture2D* UNoiseMapFunctionLibrary::GenerateColoredNoiseTexture(int32 Width,int32 Height,FNoiseMapGenerationParameters GenerationParameters,const UTerrainPalette* TerrainPalette)
+{
+	if (!IsValid(TerrainPalette) || TerrainPalette->TerrainTypes.IsEmpty())
+	{
+		return nullptr;
+	}
+
+	FNoiseMap NoiseMap = FNoiseMap::GenerateNoiseMap(Width,Height,GenerationParameters);
+
+	NoiseMap.GenerateColors(TerrainPalette->TerrainTypes);
+
+	return NoiseMap.GenerateTexture(true);
+}
+
+UTexture2D* UNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(const FNoiseMap& NoiseMap,const UTerrainPalette* TerrainPalette)
+{
+	if (!NoiseMap.IsValid() || !IsValid(TerrainPalette) || TerrainPalette->TerrainTypes.IsEmpty())
+	{
+		return nullptr;
+	}
+
+	FNoiseMap ColoredNoiseMap = NoiseMap;
+
+	ColoredNoiseMap.GenerateColors(TerrainPalette->TerrainTypes);
+
+	return ColoredNoiseMap.GenerateTexture(true);
 }

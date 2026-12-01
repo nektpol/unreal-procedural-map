@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TerrainType.h"
 #include "NoiseMap.generated.h"
 
 class UTexture2D;
@@ -95,11 +96,12 @@ public:
 
     static FNoiseMap GenerateNoiseMap(const int32 MapWidth, const int32 MapHeight, const FNoiseMapGenerationParameters& InGenerationParameters);
     
-    UTexture2D* GenerateTexture() const;
+    UTexture2D* GenerateTexture(bool bSRGB = false) const;
 
     static UTexture2D* GenerateNoiseTexture(const int32 MapWidth, const int32 MapHeight,const FNoiseMapGenerationParameters& InGenerationParameters);
 
     void GenerateColors();
+    void GenerateColors(const TArray<FTerrainType>& TerrainTypes);
 
     bool IsValid() const;
 
