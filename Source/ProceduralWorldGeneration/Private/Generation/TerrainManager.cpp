@@ -58,7 +58,10 @@ void ATerrainManager::Tick(float DeltaSeconds)
 
 void ATerrainManager::GenerateTerrainChunks()
 {
+	InitializeLODSettings();
+	
 	ChunkGenerationParameters.HeightCurve = HeightCurve ? HeightCurve->FloatCurve : FRichCurve();
+	
 	ClearTerrainChunks();
 	UpdateTerrain();
 }
@@ -124,7 +127,14 @@ void ATerrainManager::GenerateMissingChunks()
 
 void ATerrainManager::ClearTerrainChunks()
 {
+	const double StartTime = FPlatformTime::Seconds();
+
 	TArray<ATerrainChunk*> ChunksToDestroy;
+	
+	for (ATerrainChunk* Chunk : ChunksToDestroy)
+	{
+		Chunk->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	}
 
 	for (TActorIterator<ATerrainChunk> It(GetWorld()); It; ++It)
 	{
@@ -134,18 +144,27 @@ void ATerrainManager::ClearTerrainChunks()
 		}
 	}
 
+	UE_LOG(ProceduralWorldGeneration, Warning, TEXT("Clearing %d chunks"), ChunksToDestroy.Num());
+
 	for (ATerrainChunk* Chunk : ChunksToDestroy)
 	{
+		const double DestroyStartTime = FPlatformTime::Seconds();
+		const FString ChunkName = Chunk->GetName();
+
 		Chunk->Destroy();
+
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("Destroyed %s in %.2f ms"), *ChunkName, (FPlatformTime::Seconds() - DestroyStartTime) * 1000.0);
 	}
 
 	TerrainMap.Empty();
+	LastFrameVisibleTerrainChunks.Empty();
+
+	UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ClearTerrainChunks completed in %.2f ms"), (FPlatformTime::Seconds() - StartTime) * 1000.0);
 }
 
 void ATerrainManager::UpdateChunkVisibility()
 {
 	const FVector2D ViewerPosition(PawnLocation.X, PawnLocation.Y);
-	const double MaxViewDistanceSquared = FMath::Square(static_cast<double>(MaxViewDistance));
 
 	for (const auto& Pair : TerrainMap)
 	{
@@ -157,7 +176,15 @@ void ATerrainManager::UpdateChunkVisibility()
 		}
 
 		const double SquaredDistance = Chunk->GetSquaredDistanceToChunk(ViewerPosition);
-		Chunk->SetChunkVisible(SquaredDistance <= MaxViewDistanceSquared);
+		const int32 DesiredLOD = GetLODForDistanceSquared(SquaredDistance);
+		const bool bVisible = DesiredLOD != INDEX_NONE;
+
+		Chunk->SetChunkVisible(bVisible);
+
+		if (bVisible)
+		{
+			Chunk->SetLOD(DesiredLOD);
+		}
 	}
 }
 
@@ -169,4 +196,33 @@ FVector ATerrainManager::GetPawnLocation() const
 	}
 
 	return GetActorLocation();
+}
+
+void ATerrainManager::InitializeLODSettings()
+{
+	if (LODSettings.IsEmpty())
+	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainManager::InitializeLODSettings - No LOD settings defined"));
+		return;
+	}
+
+	LODSettings.Sort([](const FChunkLODSettings& A, const FChunkLODSettings& B)
+	{
+		return A.VisibleDistanceThreshold < B.VisibleDistanceThreshold;
+	});
+
+	MaxViewDistance = LODSettings.Last().VisibleDistanceThreshold;
+}
+
+int32 ATerrainManager::GetLODForDistanceSquared(double DistanceSquared) const
+{
+	for (const FChunkLODSettings& Settings : LODSettings)
+	{
+		if (DistanceSquared <= FMath::Square(static_cast<double>(Settings.VisibleDistanceThreshold)))
+		{
+			return Settings.LODLevel;
+		}
+	}
+
+	return INDEX_NONE;
 }

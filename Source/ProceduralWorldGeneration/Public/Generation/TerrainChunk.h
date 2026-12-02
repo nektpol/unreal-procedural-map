@@ -32,12 +32,22 @@ public:
 	void SetChunkVisible(bool bVisible);
 	bool IsChunkVisible() const;
 	
+	void SetLOD(int32 NewLOD);
+
+	int32 GetCurrentLOD() const { return CurrentLOD; }
+	int32 GetDesiredLOD() const { return DesiredLOD; }
+	int32 GetRequestedLOD() const { return RequestedLOD; }
+	
 private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UProceduralMeshComponent> TerrainMesh;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
 	FChunkGenerationParameters GenerationParameters;
+	
+	int32 CurrentLOD = INDEX_NONE;
+	int32 DesiredLOD = INDEX_NONE;
+	int32 RequestedLOD = INDEX_NONE;
 	
 	UPROPERTY(Transient, BlueprintReadOnly,
 		Category = "Map Generation|Generated Data",
@@ -66,8 +76,6 @@ private:
 
 	void RequestNoiseMap();
 	void OnNoiseMapReceived(FNoiseMap InNoiseMap);
-	
-	bool bMeshDataRequested = false;
 
 	void RequestMeshData();
 	void OnMeshDataReceived(FTerrainMeshData MeshData);

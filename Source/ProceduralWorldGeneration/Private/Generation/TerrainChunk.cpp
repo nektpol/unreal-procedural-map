@@ -27,6 +27,10 @@ ATerrainChunk::ATerrainChunk()
 
 void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InParameters)
 {
+	DesiredLOD = GenerationParameters.LevelOfDetail;
+	CurrentLOD = INDEX_NONE;
+	RequestedLOD = INDEX_NONE;
+	
 	GenerationParameters = InParameters;
 	NoiseMap = FNoiseMap();
 }
@@ -197,6 +201,28 @@ bool ATerrainChunk::IsChunkVisible() const
 	return TerrainMesh->IsVisible();
 }
 
+void ATerrainChunk::SetLOD(int32 NewLOD)
+{
+	DesiredLOD = FMath::Clamp(NewLOD, 0, 6);
+
+	if (GenerationParameters.DrawType != ENoiseDrawType::Mesh)
+	{
+		return;
+	}
+
+	if (CurrentLOD == DesiredLOD || RequestedLOD != INDEX_NONE)
+	{
+		return;
+	}
+
+	if (!NoiseMap.IsValid())
+	{
+		return;
+	}
+
+	RequestMeshData();
+}
+
 void ATerrainChunk::RequestNoiseMap()
 {
 	if (bNoiseMapRequested)
@@ -234,12 +260,12 @@ void ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
 
 void ATerrainChunk::RequestMeshData()
 {
-	if (bMeshDataRequested || !NoiseMap.IsValid())
+	if (RequestedLOD != INDEX_NONE || DesiredLOD == INDEX_NONE || CurrentLOD == DesiredLOD || !NoiseMap.IsValid())
 	{
 		return;
 	}
 
-	bMeshDataRequested = true;
+	RequestedLOD = DesiredLOD;
 
 	TWeakObjectPtr<ATerrainChunk> WeakThis(this);
 
@@ -248,7 +274,7 @@ void ATerrainChunk::RequestMeshData()
 		GenerationParameters.CellSize,
 		GenerationParameters.HeightMultiplier,
 		GenerationParameters.HeightCurve,
-		GenerationParameters.LevelOfDetail,
+		RequestedLOD,
 		[WeakThis](FTerrainMeshData MeshData)
 		{
 			if (ATerrainChunk* Chunk = WeakThis.Get())
@@ -260,9 +286,21 @@ void ATerrainChunk::RequestMeshData()
 
 void ATerrainChunk::OnMeshDataReceived(FTerrainMeshData MeshData)
 {
-	bMeshDataRequested = false;
+	const int32 CompletedLOD = RequestedLOD;
+	RequestedLOD = INDEX_NONE;
 
-	if (!IsValid(TerrainMesh) || MeshData.GetVertices().IsEmpty() || MeshData.GetTriangles().IsEmpty())
+	if (!IsValid(TerrainMesh))
+	{
+		return;
+	}
+
+	if (CompletedLOD != DesiredLOD)
+	{
+		RequestMeshData();
+		return;
+	}
+
+	if (MeshData.GetVertices().IsEmpty() || MeshData.GetTriangles().IsEmpty())
 	{
 		return;
 	}
@@ -276,6 +314,8 @@ void ATerrainChunk::OnMeshDataReceived(FTerrainMeshData MeshData)
 		MeshData.GetVertexColors(),
 		MeshData.GetTangents(),
 		false);
+
+	CurrentLOD = CompletedLOD;
 
 	ApplyColoredTextureToMesh();
 }

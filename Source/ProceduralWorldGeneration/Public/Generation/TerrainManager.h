@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Generation/ChunkGenerationParameters.h"
+#include "Terrain/ChunkLODSettings.h"
 #include "TerrainManager.generated.h"
 
 class ATerrainChunk;
@@ -29,14 +30,16 @@ public:
 	
 
 private:
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|LOD", meta = (AllowPrivateAccess = "true"))
+	TArray<FChunkLODSettings> LODSettings;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
 	FChunkGenerationParameters ChunkGenerationParameters;
 	
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UCurveFloat> HeightCurve;
 	
-	UPROPERTY(EditAnywhere, Category = "Terrain", meta = (ClampMin = "0"))
-	float MaxViewDistance = 30000.f;
+	float MaxViewDistance;
 	
 	UPROPERTY(Transient, DuplicateTransient)
 	TMap<FIntPoint, TObjectPtr<ATerrainChunk>> TerrainMap;
@@ -56,4 +59,7 @@ private:
 	
 	UFUNCTION()
 	void OnPossessedPawnChanged(APawn* OldPawn, APawn* NewPawn);
+	
+	void InitializeLODSettings();
+	int32 GetLODForDistanceSquared(double DistanceSquared) const;
 };
