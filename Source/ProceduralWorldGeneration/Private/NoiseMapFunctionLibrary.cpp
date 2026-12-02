@@ -1,4 +1,4 @@
-// Developed by Neko Creative technologies
+// Developed by Neko Creative Technologies
 
 #include "NoiseMapFunctionLibrary.h"
 

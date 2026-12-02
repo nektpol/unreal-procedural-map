@@ -1,43 +1,103 @@
-// Developed by Neko Creative technologies
+// Developed by Neko Creative Technologies
 
 
 #include "MapGenerator.h"
 
+#include "ProceduralMeshComponent.h"
+#include "TerrainMeshData.h"
+
 AMapGenerator::AMapGenerator()
 {
 	PrimaryActorTick.bCanEverTick = false;
+	
+	TerrainMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TerrainMesh"));
+
+	SetRootComponent(TerrainMesh);
+
+	TerrainMesh->bUseAsyncCooking = true;
+	TerrainMesh->bUseComplexAsSimpleCollision = true;
+}
+
+void AMapGenerator::GenerateMesh()
+{
+	if (!IsValid(TerrainMesh) || !EnsureNoiseMap())
+	{
+		return;
+	}
+
+	TerrainMeshData = FTerrainMeshData(NoiseMap,CellSize,HeightMultiplier);
+
+	if (TerrainMeshData.GetVertices().IsEmpty() || TerrainMeshData.GetTriangles().IsEmpty())
+	{
+		return;
+	}
+
+	TerrainMesh->CreateMeshSection(
+		0,
+		TerrainMeshData.GetVertices(),
+		TerrainMeshData.GetTriangles(),
+		TerrainMeshData.GetNormals(),
+		TerrainMeshData.GetUVs(),
+		TerrainMeshData.GetVertexColors(),
+		TerrainMeshData.GetTangents(),
+		false
+	);
+}
+
+void AMapGenerator::GenerateNoiseMap()
+{
+	NoiseMap = FNoiseMap::GenerateNoiseMap(MapWidth, MapHeight, GenerationParameters);
 }
 
 #if WITH_EDITOR
-void AMapGenerator::PostEditChangeProperty(
-	FPropertyChangedEvent& PropertyChangedEvent)
+void AMapGenerator::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
-
+	
 	if (!bAutoGenerate)
 	{
 		return;
 	}
 
+	const FName PropertyName = PropertyChangedEvent.GetMemberPropertyName();
+
+	const bool bNoiseChanged =
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapWidth) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapHeight) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, GenerationParameters);
+
+	const bool bVisualizationChanged =
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, CellSize) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, DrawType) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, TerrainPalette) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, HeightMultiplier);
+
+	if (bNoiseChanged)
+	{
+		NoiseMap = FNoiseMap();
+	}
+	
 	if (PropertyChangedEvent.ChangeType & EPropertyChangeType::Interactive)
 	{
 		return;
 	}
 
-	const FName PropertyName =
-		PropertyChangedEvent.GetMemberPropertyName();
-
-	if (PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapWidth) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapHeight) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, CellSize) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, GenerationParameters) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, DrawType) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, TerrainPalette))
+	if (bNoiseChanged || bVisualizationChanged)
 	{
 		GenerateMap();
 	}
 }
 #endif
+
+bool AMapGenerator::EnsureNoiseMap()
+{
+	if (!NoiseMap.IsValid())
+	{
+		GenerateNoiseMap();
+	}
+
+	return NoiseMap.IsValid();
+}
 
 void AMapGenerator::GenerateMap_Implementation()
 {
