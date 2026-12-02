@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "TerrainType.h"
+#include "Terrain/TerrainType.h"
 #include "NoiseMap.generated.h"
 
 class UTexture2D;

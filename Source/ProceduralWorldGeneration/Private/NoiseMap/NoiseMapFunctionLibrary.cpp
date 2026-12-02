@@ -1,8 +1,8 @@
 // Developed by Neko Creative Technologies
 
-#include "NoiseMapFunctionLibrary.h"
+#include "NoiseMap/NoiseMapFunctionLibrary.h"
 
-#include "TerrainPalette.h"
+#include "Terrain/TerrainPalette.h"
 
 FNoiseMap UNoiseMapFunctionLibrary::GenerateNoiseMap(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters)
 {

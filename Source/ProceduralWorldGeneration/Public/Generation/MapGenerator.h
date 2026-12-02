@@ -3,9 +3,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "DrawType.h"
-#include "NoiseMap.h"
-#include "TerrainMeshData.h"
+#include "Generation/DrawType.h"
+#include "../NoiseMap/NoiseMap.h"
+#include "Terrain/TerrainMeshData.h"
 #include "GameFramework/Actor.h"
 #include "MapGenerator.generated.h"
 
@@ -21,17 +21,8 @@ public:
 
 	AMapGenerator();
 	
-	UFUNCTION(CallInEditor, BlueprintCallable, BlueprintNativeEvent, Category = "Map Generation")
+	UFUNCTION(CallInEditor, BlueprintCallable, Category = "Map Generation")
 	void GenerateMap();
-	
-	UFUNCTION(BlueprintCallable, Category = "Map Generation")
-	void GenerateMesh();
-	
-	UFUNCTION(BlueprintCallable, Category = "Map Generation")
-	void GenerateNoiseMap();
-	
-	UFUNCTION(BlueprintCallable)
-	int32 GetMapChunkSize() const { return MapChunkSize; }
 	
 #if WITH_EDITOR
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
@@ -65,6 +56,11 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite,Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UTerrainPalette> TerrainPalette;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite,Category = "Materials", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMaterialInterface> TerrainMaterial;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite,Category = "Materials", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UMaterialInterface> NoiseMapMaterial;
+	
 	UPROPERTY(Transient, BlueprintReadOnly,
 		Category = "Map Generation|Generated Data",
 		meta = (AllowPrivateAccess = "true"))
@@ -75,7 +71,19 @@ private:
 		meta = (AllowPrivateAccess = "true"))
 	FTerrainMeshData TerrainMeshData;
 	
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> TerrainMaterialInstance;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> NoiseMapMaterialInstance;
+	
 	static constexpr int32 MapChunkSize = 241;
 	
 	bool EnsureNoiseMap();
+	void GeneratePlane();
+	void GenerateMesh();
+	void GenerateNoiseMap();
+	
+	void ApplyColoredTextureToMesh();
+	
+	void InitializeMaterials();
 };

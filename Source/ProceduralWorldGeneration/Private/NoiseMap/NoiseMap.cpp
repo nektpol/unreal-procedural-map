@@ -1,7 +1,8 @@
 // Developed by Neko Creative Technologies
 
-#include "NoiseMap.h"
+#include "NoiseMap/NoiseMap.h"
 
+#include "LogCategories.h"
 #include "Engine/Texture2D.h"
 #include "Math/RandomStream.h"
 
@@ -14,6 +15,7 @@ float FNoiseMap::Value(const int32 X, const int32 Y) const
 {
 	if (!IsValidCoordinate(X, Y))
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::Value - Invalid coordinate: (%d, %d)"), X, Y);
 		return 0.0f;
 	}
 
@@ -24,6 +26,7 @@ float FNoiseMap::ColorValue(const int32 X, const int32 Y) const
 {
 	if (!IsValidCoordinate(X, Y))
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::ColorValue - Invalid coordinate: (%d, %d)"), X, Y);
 		return 0.0f;
 	}
 
@@ -34,6 +37,7 @@ FColor FNoiseMap::GetColor(const int32 X, const int32 Y) const
 {
 	if (!IsValidCoordinate(X, Y))
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GetColor - Invalid coordinate: (%d, %d)"), X, Y);
 		return FColor::Black;
 	}
 
@@ -46,6 +50,7 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeigh
         
 	if (!NoiseMap.IsValid())
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FNoiseMap::GenerateNoiseMap - Failed to generate noise map: Invalid dimensions or parameters"));
 		return FNoiseMap();
 	}
 
@@ -101,6 +106,7 @@ UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB) const
 {
 	if (!IsValid() || !IsInGameThread())
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GenerateTexture - Invalid noise map or not in game thread"));
 		return nullptr;
 	}
 
@@ -110,6 +116,7 @@ UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB) const
 
 	if (!Texture)
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GenerateTexture - Failed to create texture"));
 		return nullptr;
 	}
 
@@ -145,6 +152,7 @@ void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes)
 {
     if (!IsValid() || TerrainTypes.IsEmpty())
     {
+    	UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GenerateColors - Invalid noise map or empty terrain types array"));
         return;
     }
 
@@ -191,6 +199,7 @@ void FNoiseMap::SetValue(const int32 X, const int32 Y, const float InValue)
 {
 	if (!IsValidCoordinate(X, Y))
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::SetValue - Invalid coordinate: (%d, %d)"), X, Y);
 		return;
 	}
 
@@ -201,6 +210,7 @@ void FNoiseMap::SetValueAndColor(const int32 X, const int32 Y, const float InVal
 {
 	if (!IsValidCoordinate(X, Y))
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::SetValueAndColor - Invalid coordinate: (%d, %d)"), X, Y);
 		return;
 	}
 
@@ -221,6 +231,7 @@ void FNoiseMap::Normalize()
 {
 	if (!IsValid())
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::Normalize - Invalid noise map"));
 		return;
 	}
 
@@ -240,6 +251,7 @@ void FNoiseMap::Normalize()
 		Values.Init(0.5f, Values.Num());
 		Colors.Init(NoiseToColor(0.5f), Colors.Num());
 
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::Normalize - All values are the same"));
 		return;
 	}
 

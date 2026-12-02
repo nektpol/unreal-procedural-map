@@ -1,10 +1,11 @@
 // Developed by Neko Creative Technologies
 
-#include "TerrainMeshData.h"
+#include "Terrain/TerrainMeshData.h"
 
 #include "KismetProceduralMeshLibrary.h"
+#include "LogCategories.h"
 #include "Curves/CurveFloat.h"
-#include "NoiseMap.h"
+#include "NoiseMap/NoiseMap.h"
 
 FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier,const int32 InLevelOfDetail, const TObjectPtr<UCurveFloat> InHeightCurve)
 {
@@ -29,6 +30,7 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 
 	if (!NoiseMap.IsValid() || Width < 2 || Height < 2 || CellSize <= 0.0f || !FMath::IsFinite(CellSize) || !FMath::IsFinite(HeightMultiplier))
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Invalid parameters for mesh generation: Width=%d, Height=%d, CellSize=%f, HeightMultiplier=%f"), Width, Height, CellSize, HeightMultiplier);
 		return;
 	}
 	
@@ -40,19 +42,21 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 
 	if ((Width - 1) % MeshSimplificationIncrement != 0 || (Height - 1) % MeshSimplificationIncrement != 0)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Incompatible mesh dimensions: %dx%d, LOD: %d, Increment: %d"), Width, Height, LevelOfDetail, MeshSimplificationIncrement);
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Incompatible mesh dimensions: %dx%d, LOD: %d, Increment: %d"), Width, Height, LevelOfDetail, MeshSimplificationIncrement);
 		return;
 	}
 
 	const int64 NumVertices = static_cast<int64>(VerticesPerRow) * VerticesPerColumn;
 	if (NumVertices > MAX_int32)
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Too many vertices for mesh generation: %lld"), NumVertices);
 		return;
 	}
 	
 	const int64 NumTriangleIndices = static_cast<int64>(VerticesPerRow - 1) * (VerticesPerColumn - 1) * 6;
 	if (NumTriangleIndices > MAX_int32)
 	{
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Too many triangle indices for mesh generation: %lld"), NumTriangleIndices);
 		return;
 	}
 

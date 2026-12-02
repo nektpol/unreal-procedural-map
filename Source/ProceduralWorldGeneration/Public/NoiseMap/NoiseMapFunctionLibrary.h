@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
-#include "NoiseMap.h"
+#include "NoiseMap/NoiseMap.h"
 #include "NoiseMapFunctionLibrary.generated.h"
 
 class UTerrainPalette;
