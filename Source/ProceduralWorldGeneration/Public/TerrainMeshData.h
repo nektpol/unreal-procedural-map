@@ -22,9 +22,19 @@ public:
 	const TArray<FColor>& GetVertexColors() const { return VertexColors; }
 
 	FTerrainMeshData() = default;
-	FTerrainMeshData(const FNoiseMap& NoiseMap,const float CellSize,const float HeightMultiplier);
+	FTerrainMeshData(
+		const FNoiseMap& NoiseMap,
+		const float CellSize,
+		const float HeightMultiplier,
+		const int32 InLevelOfDetail = 0,
+		const TObjectPtr<UCurveFloat> InHeightCurve = nullptr);
 	
-	void GenerateMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier);
+	void GenerateMeshData(
+		const FNoiseMap& NoiseMap, 
+		const float CellSize, 
+		const float HeightMultiplier,
+		const int32 InLevelOfDetail = 0,
+		const TObjectPtr<UCurveFloat>& InHeightCurve = nullptr);
 	
 private:
 	UPROPERTY()
@@ -45,7 +55,13 @@ private:
 	UPROPERTY()
 	TArray<FColor> VertexColors;
 	
+	UPROPERTY(Transient)
+	TObjectPtr<UCurveFloat> HeightCurve = nullptr;
+	int32 LevelOfDetail = 0;
+	
 	int32 TriangleIndex = 0;
 	
 	void AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC);
+	float GetCurveValue(const float Input) const;
+	int32 GetMeshSimplificationIncrement() const;
 };

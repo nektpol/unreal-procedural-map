@@ -25,7 +25,7 @@ void AMapGenerator::GenerateMesh()
 		return;
 	}
 
-	TerrainMeshData = FTerrainMeshData(NoiseMap,CellSize,HeightMultiplier);
+	TerrainMeshData = FTerrainMeshData(NoiseMap,CellSize,HeightMultiplier,LevelOfDetail, HeightCurve);
 
 	if (TerrainMeshData.GetVertices().IsEmpty() || TerrainMeshData.GetTriangles().IsEmpty())
 	{
@@ -46,35 +46,51 @@ void AMapGenerator::GenerateMesh()
 
 void AMapGenerator::GenerateNoiseMap()
 {
-	NoiseMap = FNoiseMap::GenerateNoiseMap(MapWidth, MapHeight, GenerationParameters);
+	NoiseMap = FNoiseMap::GenerateNoiseMap(MapChunkSize, MapChunkSize, GenerationParameters);
 }
+
+
+
+bool AMapGenerator::EnsureNoiseMap()
+{
+	if (!NoiseMap.IsValid() || NoiseMap.GetWidth() != MapChunkSize || NoiseMap.GetHeight() != MapChunkSize)
+	{
+		GenerateNoiseMap();
+	}
+
+	return NoiseMap.IsValid();
+}
+
+void AMapGenerator::GenerateMap_Implementation()
+{
+}
+
 
 #if WITH_EDITOR
 void AMapGenerator::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
-	
-	if (!bAutoGenerate)
-	{
-		return;
-	}
 
 	const FName PropertyName = PropertyChangedEvent.GetMemberPropertyName();
 
-	const bool bNoiseChanged =
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapWidth) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, MapHeight) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, GenerationParameters);
+	const bool bNoiseChanged = PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, GenerationParameters);
 
 	const bool bVisualizationChanged =
 		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, CellSize) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, LevelOfDetail) ||
 		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, DrawType) ||
 		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, TerrainPalette) ||
-		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, HeightMultiplier);
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, HeightMultiplier) ||
+		PropertyName == GET_MEMBER_NAME_CHECKED(AMapGenerator, HeightCurve);
 
 	if (bNoiseChanged)
 	{
 		NoiseMap = FNoiseMap();
+	}
+	
+	if (!bAutoGenerate)
+	{
+		return;
 	}
 	
 	if (PropertyChangedEvent.ChangeType & EPropertyChangeType::Interactive)
@@ -88,20 +104,3 @@ void AMapGenerator::PostEditChangeProperty(FPropertyChangedEvent& PropertyChange
 	}
 }
 #endif
-
-bool AMapGenerator::EnsureNoiseMap()
-{
-	if (!NoiseMap.IsValid())
-	{
-		GenerateNoiseMap();
-	}
-
-	return NoiseMap.IsValid();
-}
-
-void AMapGenerator::GenerateMap_Implementation()
-{
-}
-
-
-

@@ -3,14 +3,17 @@
 #include "TerrainMeshData.h"
 
 #include "KismetProceduralMeshLibrary.h"
+#include "Curves/CurveFloat.h"
 #include "NoiseMap.h"
 
-FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier)
+FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier,const int32 InLevelOfDetail, const TObjectPtr<UCurveFloat> InHeightCurve)
 {
-	GenerateMeshData(NoiseMap, CellSize, HeightMultiplier);
+	GenerateMeshData(NoiseMap, CellSize, HeightMultiplier, InLevelOfDetail, InHeightCurve);
 }
 
-void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier)
+
+
+void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier, const int32 InLevelOfDetail, const TObjectPtr<UCurveFloat>& InHeightCurve)
 {
 	Vertices.Reset();
 	Triangles.Reset();
@@ -28,16 +31,26 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	{
 		return;
 	}
+	
+	HeightCurve = InHeightCurve;
+	LevelOfDetail = FMath::Clamp(InLevelOfDetail, 0, 6);;
+	const int32 MeshSimplificationIncrement = GetMeshSimplificationIncrement();
+	const int32 VerticesPerRow = (Width - 1) / MeshSimplificationIncrement + 1;
+	const int32 VerticesPerColumn = (Height - 1) / MeshSimplificationIncrement + 1;
 
-	const int64 NumVertices = static_cast<int64>(Width) * Height;
+	if ((Width - 1) % MeshSimplificationIncrement != 0 || (Height - 1) % MeshSimplificationIncrement != 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Incompatible mesh dimensions: %dx%d, LOD: %d, Increment: %d"), Width, Height, LevelOfDetail, MeshSimplificationIncrement);
+		return;
+	}
 
+	const int64 NumVertices = static_cast<int64>(VerticesPerRow) * VerticesPerColumn;
 	if (NumVertices > MAX_int32)
 	{
 		return;
 	}
-
-	const int64 NumTriangleIndices = static_cast<int64>(Width - 1) * (Height - 1) * 6;
-
+	
+	const int64 NumTriangleIndices = static_cast<int64>(VerticesPerRow - 1) * (VerticesPerColumn - 1) * 6;
 	if (NumTriangleIndices > MAX_int32)
 	{
 		return;
@@ -52,17 +65,20 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 
 	int32 VertexIndex = 0;
 
-	for (int32 Y = 0; Y < Height; Y++)
+	for (int32 Y = 0; Y < Height; Y+= MeshSimplificationIncrement)
 	{
-		for (int32 X = 0; X < Width; X++)
+		for (int32 X = 0; X < Width; X+= MeshSimplificationIncrement)
 		{
-			Vertices[VertexIndex] = FVector(TopLeftX + X * CellSize, TopLeftY - Y * CellSize, NoiseMap.Value(X, Y) * HeightMultiplier);
+			const float NoiseValue = NoiseMap.Value(X, Y);
+			const float VertexHeight = NoiseValue * HeightMultiplier * GetCurveValue(NoiseValue);
+
+			Vertices[VertexIndex] = FVector(TopLeftX + X * CellSize, TopLeftY - Y * CellSize, VertexHeight);			
 			UVs[VertexIndex] = FVector2D(static_cast<double>(X) / (Width - 1), static_cast<double>(Y) / (Height - 1));
 
 			if (X < Width - 1 && Y < Height - 1)
 			{
-				AddTriangle(VertexIndex, VertexIndex + 1, VertexIndex + Width);
-				AddTriangle(VertexIndex + Width, VertexIndex + 1, VertexIndex + Width + 1);
+				AddTriangle(VertexIndex, VertexIndex + 1, VertexIndex + VerticesPerRow);
+				AddTriangle(VertexIndex + VerticesPerRow, VertexIndex + 1, VertexIndex + VerticesPerRow + 1);
 			}
 
 			VertexIndex++;
@@ -72,7 +88,7 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	check(VertexIndex == Vertices.Num());
 	check(TriangleIndex == Triangles.Num());
 
-	UKismetProceduralMeshLibrary::CalculateTangentsForMesh(Vertices, Triangles, UVs, Normals, Tangents);
+	// UKismetProceduralMeshLibrary::CalculateTangentsForMesh(Vertices, Triangles, UVs, Normals, Tangents);
 }
 
 void FTerrainMeshData::AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC)
@@ -81,4 +97,19 @@ void FTerrainMeshData::AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC)
 	Triangles[TriangleIndex + 1] = IndexB;
 	Triangles[TriangleIndex + 2] = IndexC;
 	TriangleIndex += 3;
+}
+
+float FTerrainMeshData::GetCurveValue(const float Input) const
+{
+	if (HeightCurve)
+	{
+		return HeightCurve->GetFloatValue(Input);
+	}
+
+	return 1.0f;
+}
+
+int32 FTerrainMeshData::GetMeshSimplificationIncrement() const
+{
+	return LevelOfDetail == 0 ? 1 : LevelOfDetail * 2;
 }
