@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "ProceduralMeshComponent.h"
+#include "Curves/RichCurve.h"
 #include "TerrainMeshData.generated.h"
 
 struct FNoiseMap;
@@ -26,15 +27,17 @@ public:
 		const FNoiseMap& NoiseMap,
 		const float CellSize,
 		const float HeightMultiplier,
-		const int32 InLevelOfDetail = 0,
-		const TObjectPtr<UCurveFloat> InHeightCurve = nullptr);
+		const FRichCurve& InHeightCurve,
+		const int32 InLevelOfDetail = 0
+		);
 	
 	void GenerateMeshData(
 		const FNoiseMap& NoiseMap, 
 		const float CellSize, 
 		const float HeightMultiplier,
-		const int32 InLevelOfDetail = 0,
-		const TObjectPtr<UCurveFloat>& InHeightCurve = nullptr);
+		const FRichCurve& InHeightCurve,
+		const int32 InLevelOfDetail = 0
+		);
 	
 private:
 	UPROPERTY()
@@ -56,7 +59,8 @@ private:
 	TArray<FColor> VertexColors;
 	
 	UPROPERTY(Transient)
-	TObjectPtr<UCurveFloat> HeightCurve = nullptr;
+	FRichCurve HeightCurve;
+	
 	int32 LevelOfDetail = 0;
 	
 	int32 TriangleIndex = 0;

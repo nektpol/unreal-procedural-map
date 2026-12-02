@@ -7,14 +7,16 @@
 #include "Curves/CurveFloat.h"
 #include "NoiseMap/NoiseMap.h"
 
-FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier,const int32 InLevelOfDetail, const TObjectPtr<UCurveFloat> InHeightCurve)
+FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier, 
+	const FRichCurve& InHeightCurve,const int32 InLevelOfDetail)
 {
-	GenerateMeshData(NoiseMap, CellSize, HeightMultiplier, InLevelOfDetail, InHeightCurve);
+	GenerateMeshData(NoiseMap, CellSize, HeightMultiplier, InHeightCurve, InLevelOfDetail);
 }
 
 
 
-void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier, const int32 InLevelOfDetail, const TObjectPtr<UCurveFloat>& InHeightCurve)
+void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier, 
+	const FRichCurve& InHeightCurve, const int32 InLevelOfDetail)
 {
 	Vertices.Reset();
 	Triangles.Reset();
@@ -35,6 +37,7 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	}
 	
 	HeightCurve = InHeightCurve;
+	
 	LevelOfDetail = FMath::Clamp(InLevelOfDetail, 0, 6);;
 	const int32 MeshSimplificationIncrement = GetMeshSimplificationIncrement();
 	const int32 VerticesPerRow = (Width - 1) / MeshSimplificationIncrement + 1;
@@ -105,12 +108,7 @@ void FTerrainMeshData::AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC)
 
 float FTerrainMeshData::GetCurveValue(const float Input) const
 {
-	if (HeightCurve)
-	{
-		return HeightCurve->GetFloatValue(Input);
-	}
-
-	return 1.0f;
+	return HeightCurve.Eval(Input, 1.0f);
 }
 
 int32 FTerrainMeshData::GetMeshSimplificationIncrement() const

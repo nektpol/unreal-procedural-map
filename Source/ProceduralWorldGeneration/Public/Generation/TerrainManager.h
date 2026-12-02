@@ -32,12 +32,15 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
 	FChunkGenerationParameters ChunkGenerationParameters;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UCurveFloat> HeightCurve;
+	
 	UPROPERTY(EditAnywhere, Category = "Terrain", meta = (ClampMin = "0"))
 	float MaxViewDistance = 30000.f;
 	
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, DuplicateTransient)
 	TMap<FIntPoint, TObjectPtr<ATerrainChunk>> TerrainMap;
-	UPROPERTY(Transient)
+	UPROPERTY(Transient, DuplicateTransient)
 	TArray<ATerrainChunk*> LastFrameVisibleTerrainChunks;
 	
 	void UpdateTerrain();

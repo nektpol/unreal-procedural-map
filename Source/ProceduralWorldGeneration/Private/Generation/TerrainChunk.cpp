@@ -6,19 +6,23 @@
 #include "LogCategories.h"
 #include "ProceduralMeshComponent.h"
 #include "NoiseMap/NoiseMapFunctionLibrary.h"
+#include "Generation/TerrainGenerationTask.h"
 #include "Terrain/TerrainPalette.h"
 
 
 ATerrainChunk::ATerrainChunk()
 {
 	PrimaryActorTick.bCanEverTick = false;
-	
-	TerrainMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TerrainMesh"));
 
+	TerrainMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TerrainMesh"));
 	SetRootComponent(TerrainMesh);
 
 	TerrainMesh->bUseAsyncCooking = true;
 	TerrainMesh->bUseComplexAsSimpleCollision = true;
+
+	TerrainMesh->SetCanEverAffectNavigation(false);
+	TerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TerrainMesh->SetVisibleInRayTracing(false);
 }
 
 void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InParameters)
@@ -27,11 +31,15 @@ void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InParam
 	NoiseMap = FNoiseMap();
 }
 
-void ATerrainChunk::GenerateMap()
+void ATerrainChunk::GenerateChunk()
 {
-	if (!IsValid(TerrainMesh) || !EnsureNoiseMap())
+	if (!IsValid(TerrainMesh))
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::GenerateMap - Invalid terrain mesh or noise map"));
+		return;
+	}
+
+	if (!EnsureNoiseMap())
+	{
 		return;
 	}
 
@@ -57,43 +65,14 @@ void ATerrainChunk::GenerateMap()
 		GeneratePlane();
 		ApplyColoredTextureToMesh();
 		break;
-
+	
 	case ENoiseDrawType::Mesh:
-		GenerateMesh();
-		ApplyColoredTextureToMesh();
+		RequestMeshData();
 		break;
 
 	default:
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::GenerateMap - Invalid draw type"));
 	}
-}
-
-void ATerrainChunk::GenerateMesh()
-{
-	if (!IsValid(TerrainMesh) || !EnsureNoiseMap())
-	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::GenerateMesh - Invalid terrain mesh or noise map"));
-		return;
-	}
-
-	TerrainMeshData = FTerrainMeshData(NoiseMap,GenerationParameters.CellSize,GenerationParameters.HeightMultiplier,GenerationParameters.LevelOfDetail, GenerationParameters.HeightCurve);
-
-	if (TerrainMeshData.GetVertices().IsEmpty() || TerrainMeshData.GetTriangles().IsEmpty())
-	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::GenerateMesh - Failed to generate mesh data"));
-		return;
-	}
-
-	TerrainMesh->CreateMeshSection(
-		0,
-		TerrainMeshData.GetVertices(),
-		TerrainMeshData.GetTriangles(),
-		TerrainMeshData.GetNormals(),
-		TerrainMeshData.GetUVs(),
-		TerrainMeshData.GetVertexColors(),
-		TerrainMeshData.GetTangents(),
-		false
-	);
 }
 
 void ATerrainChunk::GenerateNoiseMap()
@@ -150,12 +129,14 @@ void ATerrainChunk::InitializeMaterials()
 
 bool ATerrainChunk::EnsureNoiseMap()
 {
-	if (!NoiseMap.IsValid() || NoiseMap.GetWidth() != GenerationParameters.MapChunkSize || NoiseMap.GetHeight() != GenerationParameters.MapChunkSize)
+	if (NoiseMap.IsValid() && NoiseMap.GetWidth() == GenerationParameters.MapChunkSize && NoiseMap.GetHeight() == GenerationParameters.MapChunkSize)
 	{
-		GenerateNoiseMap();
+		return true;
 	}
 
-	return NoiseMap.IsValid();
+	RequestNoiseMap();
+
+	return false;
 }
 
 void ATerrainChunk::GeneratePlane()
@@ -214,4 +195,87 @@ void ATerrainChunk::SetChunkVisible(bool bVisible)
 bool ATerrainChunk::IsChunkVisible() const
 {
 	return TerrainMesh->IsVisible();
+}
+
+void ATerrainChunk::RequestNoiseMap()
+{
+	if (bNoiseMapRequested)
+	{
+		return;
+	}
+
+	bNoiseMapRequested = true;
+
+	TWeakObjectPtr<ATerrainChunk> WeakThis(this);
+
+	FTerrainGenerationTask::RequestNoiseMap(GenerationParameters.MapChunkSize, GenerationParameters.MapChunkSize, GenerationParameters.NoiseGenerationParameters,
+		[WeakThis](FNoiseMap InNoiseMap)
+		{
+			if (ATerrainChunk* Chunk = WeakThis.Get())
+			{
+				Chunk->OnNoiseMapReceived(MoveTemp(InNoiseMap));
+			}
+		});
+}
+
+void ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
+{
+	bNoiseMapRequested = false;
+
+	if (!InNoiseMap.IsValid())
+	{
+		return;
+	}
+
+	NoiseMap = MoveTemp(InNoiseMap);
+
+	GenerateChunk();
+}
+
+void ATerrainChunk::RequestMeshData()
+{
+	if (bMeshDataRequested || !NoiseMap.IsValid())
+	{
+		return;
+	}
+
+	bMeshDataRequested = true;
+
+	TWeakObjectPtr<ATerrainChunk> WeakThis(this);
+
+	FTerrainGenerationTask::RequestMeshData(
+		NoiseMap,
+		GenerationParameters.CellSize,
+		GenerationParameters.HeightMultiplier,
+		GenerationParameters.HeightCurve,
+		GenerationParameters.LevelOfDetail,
+		[WeakThis](FTerrainMeshData MeshData)
+		{
+			if (ATerrainChunk* Chunk = WeakThis.Get())
+			{
+				Chunk->OnMeshDataReceived(MoveTemp(MeshData));
+			}
+		});
+}
+
+void ATerrainChunk::OnMeshDataReceived(FTerrainMeshData MeshData)
+{
+	bMeshDataRequested = false;
+
+	if (!IsValid(TerrainMesh) || MeshData.GetVertices().IsEmpty() || MeshData.GetTriangles().IsEmpty())
+	{
+		return;
+	}
+
+	TerrainMesh->CreateMeshSection(
+		0,
+		MeshData.GetVertices(),
+		MeshData.GetTriangles(),
+		MeshData.GetNormals(),
+		MeshData.GetUVs(),
+		MeshData.GetVertexColors(),
+		MeshData.GetTangents(),
+		false);
+
+	ApplyColoredTextureToMesh();
 }

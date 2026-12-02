@@ -5,6 +5,7 @@
 
 #include "EngineUtils.h"
 #include "LogCategories.h"
+#include "Curves/CurveFloat.h"
 #include "Generation/TerrainChunk.h"
 
 
@@ -39,8 +40,8 @@ void ATerrainManager::BeginPlay()
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainManager::BeginPlay - No valid pawn found"));
 	}
 	PlayerController->OnPossessedPawnChanged.AddUniqueDynamic(this, &ATerrainManager::OnPossessedPawnChanged);
-	ClearTerrainChunks();
-	UpdateTerrain();
+	
+	GenerateTerrainChunks();
 }
 
 void ATerrainManager::OnPossessedPawnChanged(APawn* OldPawn, APawn* NewPawn)
@@ -57,6 +58,7 @@ void ATerrainManager::Tick(float DeltaSeconds)
 
 void ATerrainManager::GenerateTerrainChunks()
 {
+	ChunkGenerationParameters.HeightCurve = HeightCurve ? HeightCurve->FloatCurve : FRichCurve();
 	ClearTerrainChunks();
 	UpdateTerrain();
 }
@@ -87,15 +89,21 @@ void ATerrainManager::GenerateMissingChunks()
 		{
 			const FIntPoint ChunkCoord(CurrentChunkCoordX + OffsetX, CurrentChunkCoordY + OffsetY);
 
-			if (TerrainMap.Contains(ChunkCoord) && IsValid(TerrainMap[ChunkCoord]))
-			{
-			}
-			else
+			if (!TerrainMap.Contains(ChunkCoord) || !IsValid(TerrainMap[ChunkCoord]))
 			{
 				const FVector ChunkPosition(ChunkCoord.X * ChunkWorldSize, ChunkCoord.Y * ChunkWorldSize, 0);
 				const FTransform ChunkTransform(FRotator::ZeroRotator, ChunkPosition);
 
-				ATerrainChunk* NewChunk = GetWorld()->SpawnActorDeferred<ATerrainChunk>(ATerrainChunk::StaticClass(), ChunkTransform, this);
+				FActorSpawnParameters SpawnParameters;
+				SpawnParameters.Owner = this;
+				SpawnParameters.bDeferConstruction = true;
+
+				if (!GetWorld()->IsGameWorld())
+				{
+					SpawnParameters.ObjectFlags |= RF_Transient | RF_DuplicateTransient;
+				}
+
+				ATerrainChunk* NewChunk = GetWorld()->SpawnActor<ATerrainChunk>(ATerrainChunk::StaticClass(), ChunkTransform, SpawnParameters);
 
 				if (IsValid(NewChunk))
 				{
@@ -105,7 +113,7 @@ void ATerrainManager::GenerateMissingChunks()
 #if WITH_EDITOR
 					NewChunk->SetActorLabel(FString::Printf(TEXT("TerrainChunk [%d, %d]"), ChunkCoord.X, ChunkCoord.Y));
 #endif
-					NewChunk->GenerateMap();
+					NewChunk->GenerateChunk();
 
 					TerrainMap.Add(ChunkCoord, NewChunk);
 				}

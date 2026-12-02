@@ -24,7 +24,7 @@ public:
 	void SetChunkParameters(const FChunkGenerationParameters& InParameters);
 	
 	UFUNCTION(BlueprintCallable, Category = "Map Generation")
-	void GenerateMap();
+	void GenerateChunk();
 
 	FBox2D GetChunkBounds() const;
 	double GetSquaredDistanceToChunk(const FVector2D& Position) const;
@@ -56,12 +56,19 @@ private:
 	
 	bool EnsureNoiseMap();
 	void GeneratePlane();
-	void GenerateMesh();
 	void GenerateNoiseMap();
 	
 	void ApplyColoredTextureToMesh();
 	
 	void InitializeMaterials();
 	
+	bool bNoiseMapRequested = false;
 
+	void RequestNoiseMap();
+	void OnNoiseMapReceived(FNoiseMap InNoiseMap);
+	
+	bool bMeshDataRequested = false;
+
+	void RequestMeshData();
+	void OnMeshDataReceived(FTerrainMeshData MeshData);
 };
