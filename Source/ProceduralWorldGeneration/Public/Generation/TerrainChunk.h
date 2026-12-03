@@ -102,4 +102,6 @@ private:
 	TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
 	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion)> StartTask);
+
+	static void QueueCompletedGenerationResult(TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion);
 };

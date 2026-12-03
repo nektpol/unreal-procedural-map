@@ -94,12 +94,21 @@ void ATerrainManager::UpdateTerrain()
 		GenerationScheduler = MakeShared<FTerrainGenerationScheduler, ESPMode::ThreadSafe>();
 	}
 
+	GenerationScheduler->SetConcurrencyLimits(MaxConcurrentNoiseTasks, MaxConcurrentMeshTasks, MaxConcurrentCollisionTasks);
+
+	const bool bUseSubmissionBudget = GetWorld() && GetWorld()->IsGameWorld();
+
+	GenerationScheduler->SetSubmissionBudget(MaxSubmissionsPerFrame, SubmissionTimeBudgetMs, bUseSubmissionBudget);
+
 	PawnLocation = GetPawnLocation();
+
+	GenerationScheduler->SetViewerPosition(FVector2D(PawnLocation.X, PawnLocation.Y));
 
 	RecycleDistantChunks();
 	GenerateMissingChunks();
 	UpdateChunkVisibility();
 
+	GenerationScheduler->ProcessCompletedResults();
 	GenerationScheduler->Pump();
 }
 

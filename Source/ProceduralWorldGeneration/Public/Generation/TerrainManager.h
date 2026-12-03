@@ -49,6 +49,21 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UCurveFloat> HeightCurve;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|Generation", meta = (ClampMin = "1", AllowPrivateAccess = "true"))
+	int32 MaxConcurrentNoiseTasks = 4;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|Generation", meta = (ClampMin = "1", AllowPrivateAccess = "true"))
+	int32 MaxConcurrentMeshTasks = 4;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|Generation", meta = (ClampMin = "1", AllowPrivateAccess = "true"))
+	int32 MaxConcurrentCollisionTasks = 2;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|Generation|Submission", meta = (ClampMin = "1", AllowPrivateAccess = "true"))
+	int32 MaxSubmissionsPerFrame = 2;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|Generation|Submission", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
+	float SubmissionTimeBudgetMs = 2.0f;
+	
 	TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
 	float MaxViewDistance = 0;

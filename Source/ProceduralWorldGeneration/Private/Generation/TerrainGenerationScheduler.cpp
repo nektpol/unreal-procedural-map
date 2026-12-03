@@ -1,10 +1,10 @@
 // Developed by Neko Creative Technologies
 
 #include "Generation/TerrainGenerationScheduler.h"
+#include "CoreGlobals.h"
+#include "HAL/PlatformTime.h"
 
-#include "LogCategories.h"
-
-void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, TFunction<bool()> IsRequestValid, FStartTask StartTask)
+void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, TFunction<bool()> IsRequestValid, FGetPriority GetPriority, FStartTask StartTask)
 {
 	check(IsInGameThread());
 
@@ -14,9 +14,93 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, TFunc
 
 	FQueuedTask Task;
 	Task.IsRequestValid = MoveTemp(IsRequestValid);
+	Task.GetPriority = MoveTemp(GetPriority);
 	Task.StartTask = MoveTemp(StartTask);
 
 	Queues[Index].Add(MoveTemp(Task));
+}
+
+void FTerrainGenerationScheduler::EnqueueCompletedResult(FApplyResult ApplyResult, FCompletion Completion)
+{
+	check(IsInGameThread());
+
+	if (!bSubmissionBudgetEnabled)
+	{
+		if (ApplyResult)
+		{
+			ApplyResult();
+		}
+
+		if (Completion)
+		{
+			Completion();
+		}
+
+		return;
+	}
+
+	FCompletedTask Task;
+	Task.ApplyResult = MoveTemp(ApplyResult);
+	Task.Completion = MoveTemp(Completion);
+
+	CompletedResults.Add(MoveTemp(Task));
+}
+
+void FTerrainGenerationScheduler::SetViewerPosition(const FVector2D& InViewerPosition)
+{
+	check(IsInGameThread());
+
+	ViewerPosition = InViewerPosition;
+}
+
+void FTerrainGenerationScheduler::SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit)
+{
+	check(IsInGameThread());
+
+	MaxConcurrentTasks[static_cast<int32>(ETerrainGenerationTaskType::Noise)] = FMath::Max(1, NoiseLimit);
+	MaxConcurrentTasks[static_cast<int32>(ETerrainGenerationTaskType::Mesh)] = FMath::Max(1, MeshLimit);
+	MaxConcurrentTasks[static_cast<int32>(ETerrainGenerationTaskType::Collision)] = FMath::Max(1, CollisionLimit);
+}
+
+void FTerrainGenerationScheduler::SetSubmissionBudget(int32 MaxSubmissions, double TimeBudgetMs, bool bEnabled)
+{
+	check(IsInGameThread());
+
+	MaxSubmissionsPerFrame = FMath::Max(1, MaxSubmissions);
+	SubmissionTimeBudgetMs = FMath::Max(0.0, TimeBudgetMs);
+
+	bSubmissionBudgetEnabled = bEnabled;
+}
+
+int32 FTerrainGenerationScheduler::FindHighestPriorityTask(const TArray<FQueuedTask>& Queue) const
+{
+	int32 BestIndex = INDEX_NONE;
+	double BestPriority = TNumericLimits<double>::Max();
+
+	for (int32 Index = 0; Index < Queue.Num(); Index++)
+	{
+		const FQueuedTask& Task = Queue[Index];
+
+		if (!Task.IsRequestValid || !Task.IsRequestValid())
+		{
+			continue;
+		}
+
+		const double Priority = Task.GetPriority ? Task.GetPriority(ViewerPosition) : 0.0;
+
+		if (!FMath::IsFinite(Priority))
+		{
+			continue;
+		}
+
+		if (BestIndex == INDEX_NONE || Priority < BestPriority)
+		{
+			BestIndex = Index;
+			BestPriority = Priority;
+		}
+	}
+
+	return BestIndex;
 }
 
 void FTerrainGenerationScheduler::Pump()
@@ -35,13 +119,64 @@ void FTerrainGenerationScheduler::Pump()
 	ProcessQueue(ETerrainGenerationTaskType::Mesh);
 }
 
+void FTerrainGenerationScheduler::ProcessCompletedResults()
+{
+	check(IsInGameThread());
+
+	if (bIsProcessingResults || CompletedResults.IsEmpty())
+	{
+		return;
+	}
+
+	if (LastSubmissionFrame == GFrameCounter)
+	{
+		return;
+	}
+
+	LastSubmissionFrame = GFrameCounter;
+
+	TGuardValue<bool> ProcessingGuard(bIsProcessingResults, true);
+
+	const double StartTime = FPlatformTime::Seconds();
+
+	int32 ProcessedResults = 0;
+
+	while (!CompletedResults.IsEmpty() && ProcessedResults < MaxSubmissionsPerFrame)
+	{
+		if (ProcessedResults > 0 && SubmissionTimeBudgetMs > 0.0)
+		{
+			const double ElapsedMs = (FPlatformTime::Seconds() - StartTime) * 1000.0;
+
+			if (ElapsedMs >= SubmissionTimeBudgetMs)
+			{
+				break;
+			}
+		}
+
+		FCompletedTask Task = MoveTemp(CompletedResults[0]);
+
+		CompletedResults.RemoveAt(0, 1, EAllowShrinking::No);
+
+		if (Task.ApplyResult)
+		{
+			Task.ApplyResult();
+		}
+
+		if (Task.Completion)
+		{
+			Task.Completion();
+		}
+
+		++ProcessedResults;
+	}
+}
+
 void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 {
 	const int32 Index = static_cast<int32>(Type);
 
 	TArray<FQueuedTask>& Queue = Queues[Index];
 
-	// Remove invalidated requests before dispatching.
 	Queue.RemoveAll([](const FQueuedTask& Task)
 	{
 		return !Task.IsRequestValid || !Task.IsRequestValid();
@@ -49,9 +184,16 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 
 	while (ActiveTasks[Index] < MaxConcurrentTasks[Index] && !Queue.IsEmpty())
 	{
-		FQueuedTask Task = MoveTemp(Queue[0]);
+		const int32 TaskIndex = FindHighestPriorityTask(Queue);
 
-		Queue.RemoveAt(0, 1, EAllowShrinking::No);
+		if (TaskIndex == INDEX_NONE)
+		{
+			break;
+		}
+
+		FQueuedTask Task = MoveTemp(Queue[TaskIndex]);
+
+		Queue.RemoveAt(TaskIndex, 1, EAllowShrinking::No);
 
 		++ActiveTasks[Index];
 
@@ -86,9 +228,23 @@ void FTerrainGenerationScheduler::ClearPendingTasks()
 {
 	check(IsInGameThread());
 
+	TGuardValue<bool> PumpGuard(bIsPumping, true);
+
 	for (int32 Index = 0; Index < TaskTypeCount; Index++)
 	{
 		Queues[Index].Reset();
+	}
+
+	TArray<FCompletedTask> ResultsToDiscard = MoveTemp(CompletedResults);
+
+	CompletedResults.Reset();
+
+	for (FCompletedTask& Task : ResultsToDiscard)
+	{
+		if (Task.Completion)
+		{
+			Task.Completion();
+		}
 	}
 }
 
@@ -100,4 +256,9 @@ int32 FTerrainGenerationScheduler::GetPendingTaskCount(ETerrainGenerationTaskTyp
 int32 FTerrainGenerationScheduler::GetActiveTaskCount(ETerrainGenerationTaskType Type) const
 {
 	return ActiveTasks[static_cast<int32>(Type)];
+}
+
+int32 FTerrainGenerationScheduler::GetCompletedResultCount() const
+{
+	return CompletedResults.Num();
 }

@@ -302,15 +302,14 @@ void ATerrainChunk::RequestNoiseMap()
 				Chunk.GenerationParameters.NoiseGenerationParameters,
 				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FNoiseMap GeneratedNoiseMap)
 				{
-					if (ATerrainChunk* TargetChunk = WeakThis.Get())
-					{
-						if (TargetChunk->GenerationID == RequestID)
+					QueueCompletedGenerationResult(
+						WeakThis,
+						RequestID,
+						[NoiseMapData = MoveTemp(GeneratedNoiseMap)](ATerrainChunk& TargetChunk) mutable
 						{
-							TargetChunk->OnNoiseMapReceived(MoveTemp(GeneratedNoiseMap));
-						}
-					}
-
-					Completion();
+							TargetChunk.OnNoiseMapReceived(MoveTemp(NoiseMapData));
+						},
+						MoveTemp(Completion));
 				});
 		});
 }
@@ -367,15 +366,14 @@ void ATerrainChunk::RequestMeshData()
 				Chunk.RequestedLOD,
 				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData)
 				{
-					if (ATerrainChunk* TargetChunk = WeakThis.Get())
-					{
-						if (TargetChunk->GenerationID == RequestID)
+					QueueCompletedGenerationResult(
+						WeakThis,
+						RequestID,
+						[GeneratedMeshData = MoveTemp(MeshData)](ATerrainChunk& TargetChunk) mutable
 						{
-							TargetChunk->OnMeshDataReceived(MoveTemp(MeshData));
-						}
-					}
-
-					Completion();
+							TargetChunk.OnMeshDataReceived(MoveTemp(GeneratedMeshData));
+						},
+						MoveTemp(Completion));
 				});
 		});
 
@@ -469,15 +467,14 @@ void ATerrainChunk::RequestCollisionData()
 				Chunk.GenerationParameters.CollisionLOD,
 				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData)
 				{
-					if (ATerrainChunk* TargetChunk = WeakThis.Get())
-					{
-						if (TargetChunk->GenerationID == RequestID)
+					QueueCompletedGenerationResult(
+						WeakThis,
+						RequestID,
+						[GeneratedMeshData = MoveTemp(MeshData)](ATerrainChunk& TargetChunk) mutable
 						{
-							TargetChunk->OnCollisionDataReceived(MoveTemp(MeshData));
-						}
-					}
-
-					Completion();
+							TargetChunk.OnCollisionDataReceived(MoveTemp(GeneratedMeshData));
+						},
+						MoveTemp(Completion));
 				});
 		});
 }
@@ -540,6 +537,17 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 
 			return IsValid(Chunk) && Chunk->GenerationID == RequestID;
 		},
+		[WeakThis, RequestID](const FVector2D& ViewerPosition)
+		{
+			const ATerrainChunk* Chunk = WeakThis.Get();
+
+			if (!IsValid(Chunk) || Chunk->GenerationID != RequestID)
+			{
+				return TNumericLimits<double>::Max();
+			}
+
+			return Chunk->GetSquaredDistanceToChunk(ViewerPosition);
+		},
 		[WeakThis, RequestID, StartTask = MoveTemp(StartTask)](FTerrainGenerationScheduler::FCompletion Completion)
 		{
 			ATerrainChunk* Chunk = WeakThis.Get();
@@ -554,4 +562,40 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 		});
 
 	return true;
+}
+
+void ATerrainChunk::QueueCompletedGenerationResult(TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, 
+	TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion)
+{
+	check(IsInGameThread());
+
+	ATerrainChunk* Chunk = WeakChunk.Get();
+
+	if (!IsValid(Chunk) || Chunk->GenerationID != RequestID)
+	{
+		Completion();
+		return;
+	}
+
+	const auto Scheduler = Chunk->GenerationScheduler.Pin();
+
+	if (!Scheduler.IsValid())
+	{
+		Completion();
+		return;
+	}
+
+	Scheduler->EnqueueCompletedResult(
+		[WeakChunk, RequestID, ApplyResult = MoveTemp(ApplyResult)]()
+		{
+			ATerrainChunk* TargetChunk = WeakChunk.Get();
+
+			if (!IsValid(TargetChunk) || TargetChunk->GenerationID != RequestID)
+			{
+				return;
+			}
+
+			ApplyResult(*TargetChunk);
+		},
+		MoveTemp(Completion));
 }
