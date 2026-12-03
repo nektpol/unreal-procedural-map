@@ -80,7 +80,7 @@ void ATerrainManager::GenerateMissingChunks()
 		return;
 	}
 
-	const double ChunkWorldSize = (ChunkGenerationParameters.MapChunkSize - 1) * ChunkGenerationParameters.CellSize;
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
 	const int32 ChunksVisibleInViewDst = FMath::CeilToInt(MaxViewDistance / ChunkWorldSize);
 
 	const int32 CurrentChunkCoordX = FMath::RoundToInt(PawnLocation.X / ChunkWorldSize);

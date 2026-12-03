@@ -150,7 +150,7 @@ void ATerrainChunk::GeneratePlane()
 		return;
 	}
 
-	const double HalfSize = (GenerationParameters.MapChunkSize - 1) * GenerationParameters.CellSize * 0.5;
+	const double HalfSize = GenerationParameters.GetChunkWorldSize() * 0.5;
 
 	const TArray<FVector> Vertices = {
 		FVector(-HalfSize, HalfSize, 0),
@@ -180,7 +180,7 @@ void ATerrainChunk::GeneratePlane()
 FBox2D ATerrainChunk::GetChunkBounds() const
 {
 	const FVector2D Center(GetActorLocation().X, GetActorLocation().Y);
-	const double HalfSize = (GenerationParameters.MapChunkSize - 1) * GenerationParameters.CellSize * 0.5;
+	const double HalfSize = GenerationParameters.GetChunkWorldSize() * 0.5;
 	const FVector2D Extent(HalfSize, HalfSize);
 
 	return FBox2D(Center - Extent, Center + Extent);
@@ -271,8 +271,8 @@ void ATerrainChunk::RequestMeshData()
 
 	FTerrainGenerationTask::RequestMeshData(
 		NoiseMap,
-		GenerationParameters.CellSize,
-		GenerationParameters.HeightMultiplier,
+		GenerationParameters.GetScaledCellSize(),
+		GenerationParameters.GetScaledHeightMultiplier(),
 		GenerationParameters.HeightCurve,
 		RequestedLOD,
 		[WeakThis](FTerrainMeshData MeshData)

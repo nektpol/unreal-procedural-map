@@ -22,6 +22,9 @@ struct FChunkGenerationParameters
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true", ClampMin = "0"))
 	float HeightMultiplier = 500.f;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0.0001"))
+	float GlobalScale = 1.0f;
+	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
 	FNoiseMapGenerationParameters NoiseGenerationParameters;
 	
@@ -42,4 +45,19 @@ struct FChunkGenerationParameters
 	
 	UPROPERTY()
 	FRichCurve HeightCurve;
+	
+	float GetScaledCellSize() const
+	{
+		return CellSize * GlobalScale;
+	}
+
+	float GetScaledHeightMultiplier() const
+	{
+		return HeightMultiplier * GlobalScale;
+	}
+
+	double GetChunkWorldSize() const
+	{
+		return (MapChunkSize - 1) * static_cast<double>(GetScaledCellSize());
+	}
 };
