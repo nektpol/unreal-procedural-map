@@ -43,6 +43,12 @@ struct FChunkGenerationParameters
 	UPROPERTY(EditAnywhere, BlueprintReadWrite,Category = "Materials", meta = (AllowPrivateAccess = "true"))
 	int32 MapChunkSize = 241;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Collision")
+	bool bGenerateCollision = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Collision", meta = (ClampMin = "0", ClampMax = "6"))
+	int32 CollisionLOD = 1;
+	
 	UPROPERTY()
 	FRichCurve HeightCurve;
 	

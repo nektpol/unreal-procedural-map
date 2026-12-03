@@ -22,6 +22,7 @@ public:
 	ATerrainChunk();
 	
 	void SetChunkParameters(const FChunkGenerationParameters& InParameters);
+	void SetCollisionRequired(bool bRequired);
 	
 	UFUNCTION(BlueprintCallable, Category = "Map Generation")
 	void GenerateChunk();
@@ -41,6 +42,9 @@ public:
 private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UProceduralMeshComponent> TerrainMesh;
+	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UProceduralMeshComponent> CollisionMesh;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
 	FChunkGenerationParameters GenerationParameters;
@@ -79,4 +83,11 @@ private:
 
 	void RequestMeshData();
 	void OnMeshDataReceived(FTerrainMeshData MeshData);
+	
+	bool bCollisionRequired = false;
+	bool bCollisionDataRequested = false;
+	bool bCollisionMeshGenerated = false;
+
+	void RequestCollisionData();
+	void OnCollisionDataReceived(FTerrainMeshData MeshData);
 };

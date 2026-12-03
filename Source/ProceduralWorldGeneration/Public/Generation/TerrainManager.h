@@ -33,6 +33,9 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|LOD", meta = (AllowPrivateAccess = "true"))
 	TArray<FChunkLODSettings> LODSettings;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Collision", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
+	float CollisionDistance = 36000.f;
+	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
 	FChunkGenerationParameters ChunkGenerationParameters;
 	

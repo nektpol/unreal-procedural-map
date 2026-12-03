@@ -23,6 +23,22 @@ ATerrainChunk::ATerrainChunk()
 	TerrainMesh->SetCanEverAffectNavigation(false);
 	TerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	TerrainMesh->SetVisibleInRayTracing(false);
+	
+	CollisionMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("CollisionMesh"));
+	CollisionMesh->SetupAttachment(TerrainMesh);
+
+	CollisionMesh->SetVisibility(false);
+	CollisionMesh->SetHiddenInGame(true);
+	CollisionMesh->SetCastShadow(false);
+	CollisionMesh->SetVisibleInRayTracing(false);
+
+	CollisionMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	CollisionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CollisionMesh->SetGenerateOverlapEvents(false);
+	CollisionMesh->SetCanEverAffectNavigation(false);
+
+	CollisionMesh->bUseAsyncCooking = true;
+	CollisionMesh->bUseComplexAsSimpleCollision = true;
 }
 
 void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InParameters)
@@ -256,6 +272,11 @@ void ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
 	NoiseMap = MoveTemp(InNoiseMap);
 
 	GenerateChunk();
+	
+	if (bCollisionRequired)
+	{
+		RequestCollisionData();
+	}
 }
 
 void ATerrainChunk::RequestMeshData()
@@ -318,4 +339,77 @@ void ATerrainChunk::OnMeshDataReceived(FTerrainMeshData MeshData)
 	CurrentLOD = CompletedLOD;
 
 	ApplyColoredTextureToMesh();
+}
+
+void ATerrainChunk::SetCollisionRequired(bool bRequired)
+{
+	bCollisionRequired = bRequired && GenerationParameters.bGenerateCollision;
+
+	if (!bCollisionRequired)
+	{
+		CollisionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		return;
+	}
+
+	if (bCollisionMeshGenerated)
+	{
+		CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		return;
+	}
+
+	RequestCollisionData();
+}
+
+void ATerrainChunk::RequestCollisionData()
+{
+	if (!bCollisionRequired || bCollisionDataRequested || bCollisionMeshGenerated || !NoiseMap.IsValid())
+	{
+		return;
+	}
+
+	bCollisionDataRequested = true;
+
+	const TWeakObjectPtr<ATerrainChunk> WeakThis(this);
+
+	FTerrainGenerationTask::RequestMeshData(
+		NoiseMap,
+		GenerationParameters.GetScaledCellSize(),
+		GenerationParameters.GetScaledHeightMultiplier(),
+		GenerationParameters.HeightCurve,
+		GenerationParameters.CollisionLOD,
+		[WeakThis](FTerrainMeshData MeshData)
+		{
+			if (ATerrainChunk* Chunk = WeakThis.Get())
+			{
+				Chunk->OnCollisionDataReceived(MoveTemp(MeshData));
+			}
+		});
+}
+
+void ATerrainChunk::OnCollisionDataReceived(FTerrainMeshData MeshData)
+{
+	bCollisionDataRequested = false;
+
+	if (!IsValid(CollisionMesh) || !bCollisionRequired)
+	{
+		return;
+	}
+
+	if (MeshData.GetVertices().IsEmpty() || MeshData.GetTriangles().IsEmpty())
+	{
+		return;
+	}
+
+	CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+
+	CollisionMesh->CreateMeshSection(0,
+		MeshData.GetVertices(),
+		MeshData.GetTriangles(),
+		TArray<FVector>(),
+		TArray<FVector2D>(),
+		TArray<FColor>(),
+		TArray<FProcMeshTangent>(),
+		true);
+
+	bCollisionMeshGenerated = true;
 }

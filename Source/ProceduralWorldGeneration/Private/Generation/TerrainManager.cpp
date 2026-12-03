@@ -171,6 +171,7 @@ void ATerrainManager::ClearTerrainChunks()
 void ATerrainManager::UpdateChunkVisibility()
 {
 	const FVector2D ViewerPosition(PawnLocation.X, PawnLocation.Y);
+	const double CollisionDistanceSquared = FMath::Square(static_cast<double>(CollisionDistance));
 
 	for (const auto& Pair : TerrainMap)
 	{
@@ -181,8 +182,8 @@ void ATerrainManager::UpdateChunkVisibility()
 			continue;
 		}
 
-		const double SquaredDistance = Chunk->GetSquaredDistanceToChunk(ViewerPosition);
-		const int32 DesiredLOD = GetLODForDistanceSquared(SquaredDistance);
+		const double DistanceSquared = Chunk->GetSquaredDistanceToChunk(ViewerPosition);
+		const int32 DesiredLOD = GetLODForDistanceSquared(DistanceSquared);
 		const bool bVisible = DesiredLOD != INDEX_NONE;
 
 		Chunk->SetChunkVisible(bVisible);
@@ -191,6 +192,10 @@ void ATerrainManager::UpdateChunkVisibility()
 		{
 			Chunk->SetLOD(DesiredLOD);
 		}
+
+		const bool bNeedsCollision = bVisible && DistanceSquared <= CollisionDistanceSquared;
+
+		Chunk->SetCollisionRequired(bNeedsCollision);
 	}
 }
 
