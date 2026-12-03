@@ -9,11 +9,16 @@
 #include "Widgets/Layout/SSeparator.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Misc/Timespan.h"
 
 #define LOCTEXT_NAMESPACE "SPWGMonitor"
 
 void SPWGMonitor::Construct(const FArguments& InArgs)
 {
+	MonitorSession = InArgs._MonitorSession;
+
+	check(MonitorSession.IsValid());
+
 	ChildSlot
 	[
 		SNew(SBorder)
@@ -62,6 +67,22 @@ void SPWGMonitor::Construct(const FArguments& InArgs)
 			]
 		]
 	];
+
+	SessionUpdatedHandle = MonitorSession->OnSessionUpdated.AddSP(this, &SPWGMonitor::HandleSessionUpdated);
+
+	SelectionOptionsChangedHandle = MonitorSession->OnSelectionOptionsChanged.AddSP(this, &SPWGMonitor::HandleSelectionOptionsChanged);
+
+	HandleSelectionOptionsChanged();
+}
+
+SPWGMonitor::~SPWGMonitor()
+{
+	if (MonitorSession.IsValid())
+	{
+		MonitorSession->OnSessionUpdated.Remove(SessionUpdatedHandle);
+
+		MonitorSession->OnSelectionOptionsChanged.Remove(SelectionOptionsChangedHandle);
+	}
 }
 
 TSharedRef<SWidget> SPWGMonitor::BuildHeader()
@@ -97,33 +118,55 @@ TSharedRef<SWidget> SPWGMonitor::BuildToolbar()
 			+ SHorizontalBox::Slot()
 			.AutoWidth()
 			.VAlign(VAlign_Center)
+			.Padding(0.f, 0.f, 8.f, 0.f)
 			[
 				SNew(STextBlock)
-				.Text(LOCTEXT("WorldLabel", "World: None"))
-			]
-
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.Padding(24.f, 0.f)
-			.VAlign(VAlign_Center)
-			[
-				SNew(STextBlock)
-				.Text(LOCTEXT("ManagerLabel", "Terrain Manager: None"))
+				.Text(LOCTEXT("WorldLabel", "World:"))
 			]
 
 			+ SHorizontalBox::Slot()
 			.FillWidth(1.f)
 			[
-				SNew(SBox)
+				SAssignNew(WorldComboBox, SComboBox<TSharedPtr<FPWGMonitorWorldEntry>>)
+				.OptionsSource(&MonitorSession->GetAvailableWorlds())
+				.OnGenerateWidget(this, &SPWGMonitor::GenerateWorldOption)
+				.OnSelectionChanged(this, &SPWGMonitor::HandleWorldSelectionChanged)
+				[
+					SNew(STextBlock)
+					.Text(this, &SPWGMonitor::GetSelectedWorldText)
+				]
 			]
 
 			+ SHorizontalBox::Slot()
 			.AutoWidth()
 			.VAlign(VAlign_Center)
+			.Padding(16.f, 0.f, 8.f, 0.f)
 			[
 				SNew(STextBlock)
-				.Text(LOCTEXT("SessionStatus", "Inactive"))
-				.ColorAndOpacity(FSlateColor(FLinearColor::Gray))
+				.Text(LOCTEXT("ManagerLabel", "Manager:"))
+			]
+
+			+ SHorizontalBox::Slot()
+			.FillWidth(1.f)
+			[
+				SAssignNew(ManagerComboBox, SComboBox<TSharedPtr<FPWGMonitorManagerEntry>>)
+				.OptionsSource(&MonitorSession->GetAvailableManagers())
+				.OnGenerateWidget(this, &SPWGMonitor::GenerateManagerOption)
+				.OnSelectionChanged(this, &SPWGMonitor::HandleManagerSelectionChanged)
+				[
+					SNew(STextBlock)
+					.Text(this, &SPWGMonitor::GetSelectedManagerText)
+				]
+			]
+
+			+ SHorizontalBox::Slot()
+			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(16.f, 0.f, 0.f, 0.f)
+			[
+				SNew(STextBlock)
+				.Text(this, &SPWGMonitor::GetSessionStatusText)
+				.ColorAndOpacity(this, &SPWGMonitor::GetSessionStatusColor)
 			]
 		];
 }
@@ -138,27 +181,9 @@ TSharedRef<SWidget> SPWGMonitor::BuildContent()
 
 			+ SScrollBox::Slot()
 			[
-				SNew(SVerticalBox)
-
-				+ SVerticalBox::Slot()
-				.AutoHeight()
-				.HAlign(HAlign_Center)
-				.Padding(0.f, 32.f, 0.f, 8.f)
-				[
-					SNew(STextBlock)
-					.Text(LOCTEXT("EmptyTitle", "No active monitoring session"))
-					.Font(FAppStyle::GetFontStyle("HeadingExtraSmall"))
-				]
-
-				+ SVerticalBox::Slot()
-				.AutoHeight()
-				.HAlign(HAlign_Center)
-				[
-					SNew(STextBlock)
-					.Text(LOCTEXT("EmptyDescription", "Performance telemetry will appear here once connected."))
-					.ColorAndOpacity(FSlateColor::UseSubduedForeground())
-					.AutoWrapText(true)
-				]
+				SNew(STextBlock)
+				.Text(this, &SPWGMonitor::GetContentText)
+				.AutoWrapText(true)
 			]
 		];
 }
@@ -171,7 +196,7 @@ TSharedRef<SWidget> SPWGMonitor::BuildFooter()
 		.FillWidth(1.f)
 		[
 			SNew(STextBlock)
-			.Text(LOCTEXT("FooterStatus", "Monitoring inactive"))
+			.Text(this, &SPWGMonitor::GetSessionDurationText)
 			.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 		]
 
@@ -179,9 +204,209 @@ TSharedRef<SWidget> SPWGMonitor::BuildFooter()
 		.AutoWidth()
 		[
 			SNew(STextBlock)
-			.Text(LOCTEXT("FooterVersion", "PWG Monitor"))
+			.Text(LOCTEXT("FooterRefreshRate", "Snapshot refresh: 5 Hz"))
 			.ColorAndOpacity(FSlateColor::UseSubduedForeground())
 		];
 }
+
+TSharedRef<SWidget> SPWGMonitor::GenerateWorldOption(TSharedPtr<FPWGMonitorWorldEntry> Entry) const
+{
+	return SNew(STextBlock)
+		.Text(Entry.IsValid()
+			? FText::FromString(Entry->DisplayName)
+			: LOCTEXT("InvalidWorld", "Invalid World"));
+}
+
+TSharedRef<SWidget> SPWGMonitor::GenerateManagerOption(TSharedPtr<FPWGMonitorManagerEntry> Entry) const
+{
+	return SNew(STextBlock)
+		.Text(Entry.IsValid()
+			? FText::FromString(Entry->DisplayName)
+			: LOCTEXT("InvalidManager", "Invalid Manager"));
+}
+
+void SPWGMonitor::HandleWorldSelectionChanged(TSharedPtr<FPWGMonitorWorldEntry> Entry, ESelectInfo::Type SelectInfo)
+{
+	if (bUpdatingSelection || !MonitorSession.IsValid())
+	{
+		return;
+	}
+
+	MonitorSession->SelectWorld(Entry);
+}
+
+void SPWGMonitor::HandleManagerSelectionChanged(TSharedPtr<FPWGMonitorManagerEntry> Entry, ESelectInfo::Type SelectInfo)
+{
+	if (bUpdatingSelection || !MonitorSession.IsValid())
+	{
+		return;
+	}
+
+	MonitorSession->SelectManager(Entry);
+}
+
+void SPWGMonitor::HandleSelectionOptionsChanged()
+{
+	if (!MonitorSession.IsValid())
+	{
+		return;
+	}
+
+	TGuardValue<bool> SelectionGuard(bUpdatingSelection, true);
+
+	if (WorldComboBox.IsValid())
+	{
+		WorldComboBox->RefreshOptions();
+
+		WorldComboBox->SetSelectedItem(MonitorSession->GetSelectedWorld());
+	}
+
+	if (ManagerComboBox.IsValid())
+	{
+		ManagerComboBox->RefreshOptions();
+
+		ManagerComboBox->SetSelectedItem(MonitorSession->GetSelectedManager());
+	}
+}
+
+void SPWGMonitor::HandleSessionUpdated()
+{
+	Invalidate(EInvalidateWidgetReason::Paint);
+}
+
+FText SPWGMonitor::GetSelectedWorldText() const
+{
+	if (MonitorSession.IsValid())
+	{
+		const auto Entry = MonitorSession->GetSelectedWorld();
+
+		if (Entry.IsValid())
+		{
+			return FText::FromString(Entry->DisplayName);
+		}
+	}
+
+	return LOCTEXT("NoWorldSelected", "No World");
+}
+
+FText SPWGMonitor::GetSelectedManagerText() const
+{
+	if (MonitorSession.IsValid())
+	{
+		const auto Entry = MonitorSession->GetSelectedManager();
+
+		if (Entry.IsValid())
+		{
+			return FText::FromString(Entry->DisplayName);
+		}
+	}
+
+	return LOCTEXT("NoManagerSelected", "No Manager");
+}
+
+FText SPWGMonitor::GetSessionStatusText() const
+{
+	if (!MonitorSession.IsValid())
+	{
+		return LOCTEXT("StatusInactive", "Inactive");
+	}
+
+	switch (MonitorSession->GetSessionState())
+	{
+	case EPWGMonitorSessionState::Running:
+		return LOCTEXT("StatusRunning", "Running");
+
+	case EPWGMonitorSessionState::Paused:
+		return LOCTEXT("StatusPaused", "Paused");
+
+	case EPWGMonitorSessionState::Inactive:
+	default:
+		return LOCTEXT("StatusInactive", "Inactive");
+	}
+}
+
+FSlateColor SPWGMonitor::GetSessionStatusColor() const
+{
+	if (!MonitorSession.IsValid())
+	{
+		return FSlateColor(FLinearColor::Gray);
+	}
+
+	switch (MonitorSession->GetSessionState())
+	{
+	case EPWGMonitorSessionState::Running:
+		return FSlateColor(FLinearColor(0.2f, 0.8f, 0.3f));
+
+	case EPWGMonitorSessionState::Paused:
+		return FSlateColor(FLinearColor(0.9f, 0.7f, 0.2f));
+
+	case EPWGMonitorSessionState::Inactive:
+	default:
+		return FSlateColor(FLinearColor::Gray);
+	}
+}
+
+FText SPWGMonitor::GetSessionDurationText() const
+{
+	const double Duration = MonitorSession.IsValid()
+		? MonitorSession->GetSessionDuration()
+		: 0.0;
+
+	const FTimespan Timespan = FTimespan::FromSeconds(Duration);
+
+	return FText::FromString(FString::Printf(
+		TEXT("Session: %02d:%02d:%02d"),
+		static_cast<int32>(Timespan.GetTotalHours()),
+		Timespan.GetMinutes(),
+		Timespan.GetSeconds()));
+}
+FText SPWGMonitor::GetContentText() const
+{
+	if (!MonitorSession.IsValid() || !MonitorSession->IsSessionActive())
+	{
+		return LOCTEXT("NoSession", "Start a PIE session to monitor terrain generation.");
+	}
+
+	if (!MonitorSession->HasValidSnapshot())
+	{
+		return LOCTEXT("NoTerrainData", "No terrain manager data available.");
+	}
+
+	const FTerrainDebugSnapshot& Snapshot = MonitorSession->GetSnapshot();
+	const FTerrainDebugSchedulerData& Scheduler = Snapshot.SchedulerData;
+
+	FString Text = TEXT("TERRAIN OVERVIEW\n\n");
+
+	Text += FString::Printf(TEXT("Assigned chunks: %d\n"), Snapshot.AssignedChunkCount);
+	Text += FString::Printf(TEXT("Visible chunks: %d\n"), Snapshot.VisibleChunkCount);
+	Text += FString::Printf(TEXT("Pooled chunks: %d\n\n"), Snapshot.PooledChunkCount);
+
+	Text += TEXT("TERRAIN READINESS\n\n");
+
+	Text += FString::Printf(TEXT("Noise ready: %d\n"), Snapshot.NoiseReadyChunkCount);
+	Text += FString::Printf(TEXT("Visual ready: %d\n"), Snapshot.VisualReadyChunkCount);
+	Text += FString::Printf(TEXT("Collision ready: %d\n\n"), Snapshot.CollisionReadyChunkCount);
+
+	Text += TEXT("GENERATION SCHEDULER\n\n");
+
+	Text += FString::Printf(TEXT("Pending noise tasks: %d\n"), Scheduler.PendingNoiseTasks);
+	Text += FString::Printf(TEXT("Pending mesh tasks: %d\n"), Scheduler.PendingMeshTasks);
+	Text += FString::Printf(TEXT("Pending collision tasks: %d\n\n"), Scheduler.PendingCollisionTasks);
+
+	Text += FString::Printf(TEXT("Outstanding noise tasks: %d\n"), Scheduler.ActiveNoiseTasks);
+	Text += FString::Printf(TEXT("Outstanding mesh tasks: %d\n"), Scheduler.ActiveMeshTasks);
+	Text += FString::Printf(TEXT("Outstanding collision tasks: %d\n"), Scheduler.ActiveCollisionTasks);
+
+	Text += FString::Printf(TEXT("Completed results: %d\n\n"), Scheduler.CompletedResults);
+
+	Text += TEXT("STREAMING\n\n");
+
+	Text += FString::Printf(TEXT("Streaming sources: %d\n"), Snapshot.StreamingSourceCount);
+	Text += FString::Printf(TEXT("Required chunks: %d\n"), Snapshot.StreamingRequirementCount);
+	Text += FString::Printf(TEXT("Readiness requests: %d"), Snapshot.ReadinessRequestCount);
+
+	return FText::FromString(Text);
+}
+
 
 #undef LOCTEXT_NAMESPACE

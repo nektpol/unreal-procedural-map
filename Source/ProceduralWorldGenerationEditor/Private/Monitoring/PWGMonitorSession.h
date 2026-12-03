@@ -1,0 +1,110 @@
+// Developed by Neko Creative Technologies
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Containers/Ticker.h"
+#include "Debug/TerrainDebugSnapshot.h"
+
+class ATerrainManager;
+class UWorld;
+
+enum class EPWGMonitorSessionState : uint8
+{
+	Inactive,
+	Running,
+	Paused
+};
+
+struct FPWGMonitorWorldEntry
+{
+	TWeakObjectPtr<UWorld> World;
+
+	FString DisplayName;
+};
+
+struct FPWGMonitorManagerEntry
+{
+	TWeakObjectPtr<ATerrainManager> Manager;
+
+	FString DisplayName;
+};
+
+class FPWGMonitorSession
+{
+public:
+	void Initialize();
+	void Shutdown();
+
+	EPWGMonitorSessionState GetSessionState() const;
+
+	bool IsSessionActive() const;
+	bool HasValidSnapshot() const;
+
+	double GetSessionDuration() const;
+
+	const TArray<TSharedPtr<FPWGMonitorWorldEntry>>& GetAvailableWorlds() const;
+
+	const TArray<TSharedPtr<FPWGMonitorManagerEntry>>& GetAvailableManagers() const;
+
+	TSharedPtr<FPWGMonitorWorldEntry> GetSelectedWorld() const;
+
+	TSharedPtr<FPWGMonitorManagerEntry> GetSelectedManager() const;
+
+	void SelectWorld(TSharedPtr<FPWGMonitorWorldEntry> WorldEntry);
+
+	void SelectManager(TSharedPtr<FPWGMonitorManagerEntry> ManagerEntry);
+
+	const FTerrainDebugSnapshot& GetSnapshot() const;
+
+	DECLARE_MULTICAST_DELEGATE(FOnSessionUpdated);
+	FOnSessionUpdated OnSessionUpdated;
+
+	DECLARE_MULTICAST_DELEGATE(FOnSelectionOptionsChanged);
+	FOnSelectionOptionsChanged OnSelectionOptionsChanged;
+
+private:
+	EPWGMonitorSessionState SessionState = EPWGMonitorSessionState::Inactive;
+
+	TArray<TSharedPtr<FPWGMonitorWorldEntry>> AvailableWorlds;
+	TArray<TSharedPtr<FPWGMonitorManagerEntry>> AvailableManagers;
+
+	TSharedPtr<FPWGMonitorWorldEntry> SelectedWorld;
+	TSharedPtr<FPWGMonitorManagerEntry> SelectedManager;
+
+	FTerrainDebugSnapshot Snapshot;
+
+	bool bHasValidSnapshot = false;
+	bool bInitialized = false;
+
+	double SessionStartTime = 0.0;
+	double FinalSessionDuration = 0.0;
+
+	float DiscoveryElapsedTime = 0.f;
+
+	static constexpr float SnapshotInterval = 0.2f;
+	static constexpr float DiscoveryInterval = 1.f;
+
+	FDelegateHandle PostPIEStartedHandle;
+	FDelegateHandle PrePIEEndedHandle;
+	FDelegateHandle PausePIEHandle;
+	FDelegateHandle ResumePIEHandle;
+
+	FTSTicker::FDelegateHandle TickerHandle;
+
+	void HandlePIEStarted(bool bIsSimulating);
+	void HandlePIEEnded(bool bIsSimulating);
+	void HandlePIEPaused(bool bIsSimulating);
+	void HandlePIEResumed(bool bIsSimulating);
+
+	void StartSession();
+	void StopSession();
+
+	bool RefreshAvailableWorlds();
+	bool RefreshAvailableManagers();
+
+	void RefreshSnapshot();
+	void InvalidateSnapshot();
+
+	bool Tick(float DeltaTime);
+};

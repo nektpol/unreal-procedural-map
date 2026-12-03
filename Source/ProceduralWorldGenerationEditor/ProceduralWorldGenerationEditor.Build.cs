@@ -12,6 +12,7 @@ public class ProceduralWorldGenerationEditor : ModuleRules
 				"Core",
 				"CoreUObject",
 				"Engine",
+				"InputCore",
 				"Slate",
 				"SlateCore",
 				"UnrealEd",

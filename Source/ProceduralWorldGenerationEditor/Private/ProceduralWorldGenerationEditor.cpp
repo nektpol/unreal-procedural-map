@@ -8,6 +8,7 @@
 #include "Framework/Commands/UIAction.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "ToolMenus.h"
+#include "Monitoring/PWGMonitorSession.h"
 
 #define LOCTEXT_NAMESPACE "FProceduralWorldGenerationEditorModule"
 
@@ -15,6 +16,10 @@ const FName FProceduralWorldGenerationEditorModule::MonitorTabName(TEXT("PWGMoni
 
 void FProceduralWorldGenerationEditorModule::StartupModule()
 {
+	MonitorSession = MakeShared<FPWGMonitorSession>();
+
+	MonitorSession->Initialize();
+
 	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
 		MonitorTabName,
 		FOnSpawnTab::CreateRaw(this, &FProceduralWorldGenerationEditorModule::SpawnMonitorTab))
@@ -39,6 +44,13 @@ void FProceduralWorldGenerationEditorModule::ShutdownModule()
 	}
 
 	FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(MonitorTabName);
+
+	if (MonitorSession.IsValid())
+	{
+		MonitorSession->Shutdown();
+
+		MonitorSession.Reset();
+	}
 }
 
 void FProceduralWorldGenerationEditorModule::RegisterMenus()
@@ -73,6 +85,7 @@ TSharedRef<SDockTab> FProceduralWorldGenerationEditorModule::SpawnMonitorTab(con
 		.TabRole(ETabRole::NomadTab)
 		[
 			SNew(SPWGMonitor)
+			.MonitorSession(MonitorSession)
 		];
 }
 

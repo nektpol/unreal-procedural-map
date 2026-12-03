@@ -7,6 +7,7 @@
 
 class SDockTab;
 class FSpawnTabArgs;
+class FPWGMonitorSession;
 
 class FProceduralWorldGenerationEditorModule : public IModuleInterface
 {
@@ -16,6 +17,8 @@ public:
 
 private:
     static const FName MonitorTabName;
+
+    TSharedPtr<FPWGMonitorSession> MonitorSession;
 
     void RegisterMenus();
 
