@@ -29,4 +29,10 @@ private:
 	static void RegisterColorModeCommand();
 
 	static void ExecuteColorModeCommand(const TArray<FString>& Args, UWorld* World);
+	
+	static void RegisterInspectorCommands();
+
+	static void ExecuteInspectorModeCommand(const TArray<FString>& Args, UWorld* World);
+
+	static void ExecuteInspectAtCommand(const TArray<FString>& Args, UWorld* World);
 };

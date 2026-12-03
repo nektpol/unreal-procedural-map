@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Debug/TerrainDebugColorMode.h"
+#include "Debug/TerrainDebugInspectionMode.h"
 #include "TerrainDebugSettings.generated.h"
 
 USTRUCT(BlueprintType)
@@ -117,4 +118,88 @@ struct PROCEDURALWORLDGENERATION_API FTerrainDebugSettings
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Drawing", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float SurfaceTintStrength = 0.65f;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Streaming")
+	bool bDrawCollisionDistance = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Drawing", meta = (ClampMin = "12", ClampMax = "256"))
+	int32 CircleSegments = 96;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Streaming")
+	FColor ViewDistanceColor = FColor::Blue;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Streaming")
+	FColor RetentionDistanceColor = FColor::Purple;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Streaming")
+	FColor CollisionDistanceColor = FColor::Cyan;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Priority")
+	FColor LowPriorityColor = FColor(100, 100, 100);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Priority")
+	FColor NormalPriorityColor = FColor::White;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Priority")
+	FColor HighPriorityColor = FColor::Orange;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Priority")
+	FColor CriticalPriorityColor = FColor::Red;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Collision")
+	FColor CollisionReadyColor = FColor::Green;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Collision")
+	FColor CollisionPendingColor = FColor::Yellow;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Collision")
+	FColor CollisionMissingColor = FColor::Red;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Colors|Collision")
+	FColor CollisionNotRequiredColor = FColor(100, 100, 100);
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	bool bShowSurfaceInspector = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	ETerrainDebugInspectionMode InspectionMode = ETerrainDebugInspectionMode::Mouse;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	FVector2D InspectionLocation = FVector2D::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	bool bAllowProceduralInspection = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	bool bDrawInspectionMarker = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	bool bDrawSurfaceNormal = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	bool bDrawDownhillDirection = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector", meta = (ClampMin = "1.0"))
+	float InspectionMarkerSize = 200.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector", meta = (ClampMin = "1.0"))
+	float InspectionNormalLength = 500.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector", meta = (ClampMin = "1.0"))
+	float InspectionTraceDistance = 10000000.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	float InspectionPlaneHeight = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	FColor InspectionMarkerColor = FColor::White;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	FColor InspectionNormalColor = FColor::Yellow;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector")
+	FColor InspectionDownhillColor = FColor::Red;
+	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Inspector", meta = (ClampMin = "0.0"))
+	float InspectionLineThickness = 2.f;
 };

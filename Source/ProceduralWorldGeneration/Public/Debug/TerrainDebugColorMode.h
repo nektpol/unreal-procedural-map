@@ -10,5 +10,6 @@ enum class ETerrainDebugColorMode : uint8
 {
 	Visibility,
 	LOD,
-	GenerationState
+	GenerationState,
+	CollisionState
 };

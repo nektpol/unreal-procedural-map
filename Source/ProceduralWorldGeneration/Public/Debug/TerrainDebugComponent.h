@@ -7,11 +7,13 @@
 #include "Debug/TerrainDebugSettings.h"
 #include "Debug/TerrainDebugSnapshot.h"
 #include "Debug/TerrainDebugGenerationState.h"
+#include "Debug/TerrainDebugCollisionState.h"
 #include "TerrainDebugComponent.generated.h"
 
 class ATerrainManager;
 class ATerrainChunk;
 class UTextRenderComponent;
+struct FTerrainSurfaceData;
 
 UCLASS(ClassGroup = (Terrain), meta = (BlueprintSpawnableComponent))
 class PROCEDURALWORLDGENERATION_API UTerrainDebugComponent : public UActorComponent
@@ -102,4 +104,34 @@ private:
 	void ClearChunkLabels();
 
 	void UpdateChunkLabel(const FTerrainDebugChunkData& ChunkData);
+	
+	void DrawStreamingDistances() const;
+
+	void DrawStreamingSources() const;
+
+	void DrawRadius(const FVector& Center, double Radius, const FColor& Color) const;
+
+	FColor GetStreamingPriorityColor(ETerrainStreamingPriority Priority) const;
+	
+	ETerrainDebugCollisionState GetChunkCollisionState(const FTerrainDebugChunkData& ChunkData) const;
+
+	FColor GetChunkCollisionColor(const FTerrainDebugChunkData& ChunkData) const;
+
+	FString GetChunkCollisionStateText(const FTerrainDebugChunkData& ChunkData) const;
+	
+	bool TryGetInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const;
+
+	bool TryGetMouseInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const;
+
+	bool TryGetInspectionSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData, bool& bOutProcedural) const;
+
+	void DrawSurfaceInspector() const;
+
+	void DrawInspectionGeometry(const FTerrainSurfaceData& SurfaceData) const;
+
+	void DrawInspectionInformation(const FTerrainSurfaceData& SurfaceData, bool bProcedural, const FString& SelectionMethod) const;
+
+	void ShowInspectionMessage(const FString& Message) const;
+
+	void ClearInspectorScreenMessage() const;
 };

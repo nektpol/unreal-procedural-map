@@ -8,6 +8,11 @@
 #include "Generation/TerrainChunk.h"
 #include "Components/TextRenderComponent.h"
 #include "GameFramework/Actor.h"
+#include "Terrain/TerrainSurfaceData.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/World.h"
+#include "Engine/Engine.h"
+#include "CollisionQueryParams.h"
 
 UTerrainDebugComponent::UTerrainDebugComponent()
 {
@@ -38,6 +43,7 @@ void UTerrainDebugComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	SetComponentTickEnabled(false);
 
 	ClearScreenMessages();
+	ClearInspectorScreenMessage();
 	ClearSurfaceTint();
 	ClearChunkLabels();
 
@@ -62,12 +68,15 @@ void UTerrainDebugComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		ClearChunkLabels();
 		ClearSurfaceTint();
 		ClearScreenMessages();
+		ClearInspectorScreenMessage();
+
 		return;
 	}
 
 	RefreshDebugSnapshot();
 
 	UpdateChunkLabels();
+
 	UpdateSurfaceTint();
 
 	DrawDebugInformation();
@@ -132,19 +141,43 @@ void UTerrainDebugComponent::ApplyDebugSettings()
 		? FMath::Clamp(DebugSettings.SurfaceTintStrength, 0.f, 1.f)
 		: 0.65f;
 
+	DebugSettings.CircleSegments = FMath::Clamp(DebugSettings.CircleSegments, 12, 256);
+
+	DebugSettings.InspectionMarkerSize = FMath::IsFinite(DebugSettings.InspectionMarkerSize)
+		? FMath::Max(1.f, DebugSettings.InspectionMarkerSize)
+		: 200.f;
+
+	DebugSettings.InspectionNormalLength = FMath::IsFinite(DebugSettings.InspectionNormalLength)
+		? FMath::Max(1.f, DebugSettings.InspectionNormalLength)
+		: 500.f;
+
+	DebugSettings.InspectionTraceDistance = FMath::IsFinite(DebugSettings.InspectionTraceDistance)
+		? FMath::Max(1.f, DebugSettings.InspectionTraceDistance)
+		: 10000000.f;
+
+	DebugSettings.InspectionPlaneHeight = FMath::IsFinite(DebugSettings.InspectionPlaneHeight)
+		? DebugSettings.InspectionPlaneHeight
+		: 0.f;
+
 	SetComponentTickInterval(DebugSettings.RefreshInterval);
 
 	const bool bShouldTick = DebugSettings.bEnabled && TerrainManager.IsValid();
 
 	const bool bDrawLabels = DebugSettings.bDrawChunkCoordinates
 		|| DebugSettings.bDrawChunkLOD
-		|| DebugSettings.bDrawGenerationState;
+		|| DebugSettings.bDrawGenerationState
+		|| DebugSettings.bDrawCollisionState;
 
 	SetComponentTickEnabled(bShouldTick);
 
 	if (!bShouldTick || !DebugSettings.bShowCurrentChunk)
 	{
 		ClearScreenMessages();
+	}
+
+	if (!bShouldTick || !DebugSettings.bShowSurfaceInspector)
+	{
+		ClearInspectorScreenMessage();
 	}
 
 	if (!bShouldTick || !DebugSettings.bDrawSurfaceTint)
@@ -182,9 +215,15 @@ void UTerrainDebugComponent::DrawDebugInformation() const
 
 	DrawChunks();
 
+	DrawStreamingDistances();
+
+	DrawStreamingSources();
+
 #endif
 
 	DrawCurrentChunkInformation();
+
+	DrawSurfaceInspector();
 }
 
 bool UTerrainDebugComponent::ShouldDrawChunk(const FTerrainDebugChunkData& ChunkData) const
@@ -215,6 +254,9 @@ FColor UTerrainDebugComponent::GetChunkDebugColor(const FTerrainDebugChunkData& 
 
 	case ETerrainDebugColorMode::GenerationState:
 		return GetChunkGenerationColor(ChunkData);
+
+	case ETerrainDebugColorMode::CollisionState:
+		return GetChunkCollisionColor(ChunkData);
 
 	default:
 		return GetChunkVisibilityColor(ChunkData);
@@ -435,6 +477,11 @@ FString UTerrainDebugComponent::BuildChunkDebugLabel(const FTerrainDebugChunkDat
 		Lines.Add(GetChunkGenerationStateText(ChunkData));
 	}
 
+	if (DebugSettings.bDrawCollisionState)
+	{
+		Lines.Add(FString::Printf(TEXT("Collision: %s"), *GetChunkCollisionStateText(ChunkData)));
+	}
+
 	return FString::Join(Lines, TEXT("\n"));
 }
 
@@ -492,10 +539,13 @@ void UTerrainDebugComponent::DrawCurrentChunkInformation() const
 			*GetChunkGenerationStateText(*ChunkData));
 
 		Message += FString::Printf(
-			TEXT("Noise: %s | Visual: %s | Collision: %s\n"),
+			TEXT("Noise: %s | Visual: %s\n"),
 			ChunkData->bNoiseReady ? TEXT("Ready") : TEXT("Not Ready"),
-			ChunkData->bVisualReady ? TEXT("Ready") : TEXT("Not Ready"),
-			ChunkData->bCollisionReady ? TEXT("Ready") : TEXT("Not Ready"));
+			ChunkData->bVisualReady ? TEXT("Ready") : TEXT("Not Ready"));
+
+		Message += FString::Printf(
+			TEXT("Collision: %s\n"),
+			*GetChunkCollisionStateText(*ChunkData));
 
 		Message += FString::Printf(
 			TEXT("Visible: %s | Streaming Source: %s"),
@@ -633,7 +683,8 @@ void UTerrainDebugComponent::UpdateChunkLabels()
 {
 	const bool bDrawLabels = DebugSettings.bDrawChunkCoordinates
 		|| DebugSettings.bDrawChunkLOD
-		|| DebugSettings.bDrawGenerationState;
+		|| DebugSettings.bDrawGenerationState
+		|| DebugSettings.bDrawCollisionState;
 
 	if (!bDrawLabels)
 	{
@@ -642,6 +693,8 @@ void UTerrainDebugComponent::UpdateChunkLabels()
 	}
 
 	TSet<FIntPoint> UpdatedCoordinates;
+
+	UpdatedCoordinates.Reserve(DebugSnapshot.Chunks.Num());
 
 	for (const FTerrainDebugChunkData& ChunkData : DebugSnapshot.Chunks)
 	{
@@ -682,4 +735,502 @@ void UTerrainDebugComponent::ClearChunkLabels()
 	}
 
 	ChunkLabels.Empty();
+}
+
+void UTerrainDebugComponent::DrawRadius(const FVector& Center, double Radius, const FColor& Color) const
+{
+#if ENABLE_DRAW_DEBUG
+
+	const UWorld* World = GetWorld();
+
+	if (!World || Center.ContainsNaN() || !FMath::IsFinite(Radius) || Radius <= 0.0)
+	{
+		return;
+	}
+
+	const FVector DrawCenter = Center + FVector(0.0, 0.0, DebugSettings.VerticalOffset);
+
+	const uint8 DepthPriority = DebugSettings.bDrawInForeground ? SDPG_Foreground : SDPG_World;
+
+	const int32 Segments = FMath::Clamp(DebugSettings.CircleSegments, 12, 256);
+
+	DrawDebugCircle(
+		World,
+		DrawCenter,
+		Radius,
+		Segments,
+		Color,
+		false,
+		GetDebugDrawLifetime(),
+		DepthPriority,
+		DebugSettings.LineThickness,
+		FVector::ForwardVector,
+		FVector::RightVector,
+		false);
+
+#endif
+}
+
+void UTerrainDebugComponent::DrawStreamingDistances() const
+{
+	const FVector& Center = DebugSnapshot.ViewerLocation;
+
+	if (DebugSettings.bDrawViewDistance)
+	{
+		DrawRadius(Center, DebugSnapshot.MaxViewDistance, DebugSettings.ViewDistanceColor);
+	}
+
+	if (DebugSettings.bDrawRetentionDistance)
+	{
+		DrawRadius(Center, DebugSnapshot.RetentionDistance, DebugSettings.RetentionDistanceColor);
+	}
+
+	if (DebugSettings.bDrawCollisionDistance)
+	{
+		DrawRadius(Center, DebugSnapshot.CollisionDistance, DebugSettings.CollisionDistanceColor);
+	}
+}
+
+FColor UTerrainDebugComponent::GetStreamingPriorityColor(ETerrainStreamingPriority Priority) const
+{
+	switch (Priority)
+	{
+	case ETerrainStreamingPriority::Low:
+		return DebugSettings.LowPriorityColor;
+
+	case ETerrainStreamingPriority::Normal:
+		return DebugSettings.NormalPriorityColor;
+
+	case ETerrainStreamingPriority::High:
+		return DebugSettings.HighPriorityColor;
+
+	case ETerrainStreamingPriority::Critical:
+		return DebugSettings.CriticalPriorityColor;
+
+	default:
+		return DebugSettings.NormalPriorityColor;
+	}
+}
+
+void UTerrainDebugComponent::DrawStreamingSources() const
+{
+#if ENABLE_DRAW_DEBUG
+
+	if (!DebugSettings.bDrawStreamingSources)
+	{
+		return;
+	}
+
+	const UWorld* World = GetWorld();
+
+	if (!World)
+	{
+		return;
+	}
+
+	const uint8 DepthPriority = DebugSettings.bDrawInForeground ? SDPG_Foreground : SDPG_World;
+
+	for (const FTerrainDebugStreamingSourceData& SourceData : DebugSnapshot.StreamingSources)
+	{
+		const FTerrainStreamingSource& Source = SourceData.Source;
+
+		if (Source.WorldLocation.ContainsNaN())
+		{
+			continue;
+		}
+
+		const FColor Color = GetStreamingPriorityColor(Source.Priority);
+
+		const FVector Center = Source.WorldLocation + FVector(0.0, 0.0, DebugSettings.VerticalOffset);
+
+		const float MarkerSize = FMath::Max(100.f, DebugSettings.LineThickness * 4.f);
+
+		DrawDebugPoint(World, Center, MarkerSize, Color, false, GetDebugDrawLifetime(), DepthPriority);
+
+		if (Source.Radius > 0.f)
+		{
+			DrawRadius(Source.WorldLocation, Source.Radius, Color);
+		}
+	}
+
+#endif
+}
+
+ETerrainDebugCollisionState UTerrainDebugComponent::GetChunkCollisionState(const FTerrainDebugChunkData& ChunkData) const
+{
+	if (!ChunkData.bCollisionRequired)
+	{
+		return ETerrainDebugCollisionState::NotRequired;
+	}
+
+	if (ChunkData.bCollisionReady)
+	{
+		return ETerrainDebugCollisionState::Ready;
+	}
+
+	if (ChunkData.bCollisionRequested)
+	{
+		return ETerrainDebugCollisionState::Pending;
+	}
+
+	return ETerrainDebugCollisionState::Missing;
+}
+
+FColor UTerrainDebugComponent::GetChunkCollisionColor(const FTerrainDebugChunkData& ChunkData) const
+{
+	switch (GetChunkCollisionState(ChunkData))
+	{
+	case ETerrainDebugCollisionState::Ready:
+		return DebugSettings.CollisionReadyColor;
+
+	case ETerrainDebugCollisionState::Pending:
+		return DebugSettings.CollisionPendingColor;
+
+	case ETerrainDebugCollisionState::Missing:
+		return DebugSettings.CollisionMissingColor;
+
+	case ETerrainDebugCollisionState::NotRequired:
+	default:
+		return DebugSettings.CollisionNotRequiredColor;
+	}
+}
+
+FString UTerrainDebugComponent::GetChunkCollisionStateText(const FTerrainDebugChunkData& ChunkData) const
+{
+	switch (GetChunkCollisionState(ChunkData))
+	{
+	case ETerrainDebugCollisionState::Ready:
+		return TEXT("Ready");
+
+	case ETerrainDebugCollisionState::Pending:
+		return TEXT("Pending");
+
+	case ETerrainDebugCollisionState::Missing:
+		return TEXT("Missing");
+
+	case ETerrainDebugCollisionState::NotRequired:
+		return TEXT("Not Required");
+
+	default:
+		return TEXT("Unknown");
+	}
+}
+
+bool UTerrainDebugComponent::TryGetMouseInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const
+{
+	OutLocation = FVector2D::ZeroVector;
+	OutSelectionMethod.Reset();
+
+	UWorld* World = GetWorld();
+
+	if (!World || !TerrainManager.IsValid())
+	{
+		return false;
+	}
+
+	const APlayerController* PlayerController = World->GetFirstPlayerController();
+
+	if (!IsValid(PlayerController))
+	{
+		return false;
+	}
+
+	FVector RayOrigin;
+	FVector RayDirection;
+
+	if (!PlayerController->DeprojectMousePositionToWorld(RayOrigin, RayDirection))
+	{
+		return false;
+	}
+
+	if (RayOrigin.ContainsNaN() || RayDirection.ContainsNaN())
+	{
+		return false;
+	}
+
+	const double TraceDistance = FMath::Max(1.0, static_cast<double>(DebugSettings.InspectionTraceDistance));
+
+	const FVector TraceEnd = RayOrigin + RayDirection * TraceDistance;
+
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(PWGSurfaceInspector), true);
+
+	if (const APawn* Pawn = PlayerController->GetPawn())
+	{
+		QueryParams.AddIgnoredActor(Pawn);
+	}
+
+	FHitResult HitResult;
+
+	if (World->LineTraceSingleByChannel(HitResult, RayOrigin, TraceEnd, ECC_Visibility, QueryParams))
+	{
+		const ATerrainChunk* Chunk = Cast<ATerrainChunk>(HitResult.GetActor());
+
+		if (IsValid(Chunk) && Chunk->GetOwner() == TerrainManager.Get())
+		{
+			OutLocation = FVector2D(HitResult.ImpactPoint.X, HitResult.ImpactPoint.Y);
+			OutSelectionMethod = TEXT("Mouse - Terrain Collision");
+
+			return true;
+		}
+	}
+
+	if (FMath::IsNearlyZero(RayDirection.Z))
+	{
+		return false;
+	}
+
+	const double Distance = (DebugSettings.InspectionPlaneHeight - RayOrigin.Z) / RayDirection.Z;
+
+	if (!FMath::IsFinite(Distance) || Distance < 0.0 || Distance > TraceDistance)
+	{
+		return false;
+	}
+
+	const FVector PlaneIntersection = RayOrigin + RayDirection * Distance;
+
+	if (PlaneIntersection.ContainsNaN())
+	{
+		return false;
+	}
+
+	OutLocation = FVector2D(PlaneIntersection.X, PlaneIntersection.Y);
+	OutSelectionMethod = TEXT("Mouse - Reference Plane (Approximate)");
+
+	return true;
+}
+
+bool UTerrainDebugComponent::TryGetInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const
+{
+	OutLocation = FVector2D::ZeroVector;
+	OutSelectionMethod.Reset();
+
+	switch (DebugSettings.InspectionMode)
+	{
+	case ETerrainDebugInspectionMode::Mouse:
+		return TryGetMouseInspectionLocation(OutLocation, OutSelectionMethod);
+
+	case ETerrainDebugInspectionMode::Viewer:
+		OutLocation = FVector2D(DebugSnapshot.ViewerLocation.X, DebugSnapshot.ViewerLocation.Y);
+		OutSelectionMethod = TEXT("Viewer");
+
+		return !OutLocation.ContainsNaN();
+
+	case ETerrainDebugInspectionMode::Fixed:
+		OutLocation = DebugSettings.InspectionLocation;
+		OutSelectionMethod = TEXT("Fixed");
+
+		return !OutLocation.ContainsNaN();
+
+	default:
+		return false;
+	}
+}
+
+bool UTerrainDebugComponent::TryGetInspectionSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData, bool& bOutProcedural) const
+{
+	OutSurfaceData = FTerrainSurfaceData();
+	bOutProcedural = false;
+
+	const ATerrainManager* Manager = TerrainManager.Get();
+
+	if (!IsValid(Manager))
+	{
+		return false;
+	}
+
+	if (Manager->TryGetTerrainSurfaceData(WorldLocation, OutSurfaceData))
+	{
+		return true;
+	}
+
+	if (!DebugSettings.bAllowProceduralInspection)
+	{
+		return false;
+	}
+
+	if (Manager->TryEvaluateProceduralSurfaceData(WorldLocation, OutSurfaceData))
+	{
+		bOutProcedural = true;
+
+		return true;
+	}
+
+	return false;
+}
+
+void UTerrainDebugComponent::DrawInspectionGeometry(const FTerrainSurfaceData& SurfaceData) const
+{
+#if ENABLE_DRAW_DEBUG
+
+	const UWorld* World = GetWorld();
+
+	if (!World)
+	{
+		return;
+	}
+
+	const FVector Location = SurfaceData.WorldLocation + FVector(0.0, 0.0, 20.0);
+
+	const float Lifetime = GetDebugDrawLifetime();
+	const float Thickness = DebugSettings.InspectionLineThickness;
+
+	const float MarkerSize = FMath::Max(1.f, DebugSettings.InspectionMarkerSize);
+	const float NormalLength = FMath::Max(1.f, DebugSettings.InspectionNormalLength);
+
+	const uint8 DepthPriority = DebugSettings.bDrawInForeground ? SDPG_Foreground : SDPG_World;
+
+	if (DebugSettings.bDrawInspectionMarker)
+	{
+		const FVector OffsetX(MarkerSize, 0.0, 0.0);
+		const FVector OffsetY(0.0, MarkerSize, 0.0);
+
+		DrawDebugLine(World, Location - OffsetX, Location + OffsetX, DebugSettings.InspectionMarkerColor, false, Lifetime, DepthPriority, Thickness);
+
+		DrawDebugLine(World, Location - OffsetY, Location + OffsetY, DebugSettings.InspectionMarkerColor, false, Lifetime, DepthPriority, Thickness);
+	}
+
+	if (DebugSettings.bDrawSurfaceNormal)
+	{
+		const FVector NormalEnd = Location + SurfaceData.Normal * NormalLength;
+
+		DrawDebugDirectionalArrow(World, Location, NormalEnd, NormalLength * 0.2f, DebugSettings.InspectionNormalColor, false, Lifetime, DepthPriority, Thickness);
+	}
+
+	if (DebugSettings.bDrawDownhillDirection)
+	{
+		const FVector GravityDirection(0.0, 0.0, -1.0);
+
+		const FVector Downhill = FVector::VectorPlaneProject(GravityDirection, SurfaceData.Normal).GetSafeNormal();
+
+		if (!Downhill.IsNearlyZero())
+		{
+			const FVector DownhillEnd = Location + Downhill * NormalLength;
+
+			DrawDebugDirectionalArrow(World, Location, DownhillEnd, NormalLength * 0.2f, DebugSettings.InspectionDownhillColor, false, Lifetime, DepthPriority, Thickness);
+		}
+	}
+
+#endif
+}
+
+void UTerrainDebugComponent::ShowInspectionMessage(const FString& Message) const
+{
+#if !UE_BUILD_SHIPPING
+
+	if (!GEngine)
+	{
+		return;
+	}
+
+	GEngine->AddOnScreenDebugMessage(
+		GetScreenMessageKey(100),
+		FMath::Max(10.f, DebugSettings.RefreshInterval * 2.f),
+		DebugSettings.TextColor,
+		Message,
+		false,
+		FVector2D(DebugSettings.ScreenTextScale, DebugSettings.ScreenTextScale));
+
+#endif
+}
+
+void UTerrainDebugComponent::DrawInspectionInformation(const FTerrainSurfaceData& SurfaceData, bool bProcedural, const FString& SelectionMethod) const
+{
+	FString Message = TEXT("TERRAIN SURFACE INSPECTOR\n");
+
+	Message += FString::Printf(TEXT("Selection: %s\n"), *SelectionMethod);
+
+	Message += FString::Printf(TEXT("Data: %s\n"), bProcedural ? TEXT("Procedural") : TEXT("Generated"));
+
+	Message += FString::Printf(
+		TEXT("Chunk: [%d, %d]\n"),
+		SurfaceData.ChunkCoordinate.X,
+		SurfaceData.ChunkCoordinate.Y);
+
+	Message += FString::Printf(
+		TEXT("Sample: %.2f, %.2f\n"),
+		SurfaceData.SampleCoordinate.X,
+		SurfaceData.SampleCoordinate.Y);
+
+	Message += FString::Printf(
+		TEXT("World: %.2f, %.2f, %.2f\n"),
+		SurfaceData.WorldLocation.X,
+		SurfaceData.WorldLocation.Y,
+		SurfaceData.WorldLocation.Z);
+
+	Message += FString::Printf(TEXT("Noise: %.4f\n"), SurfaceData.NoiseValue);
+
+	Message += FString::Printf(TEXT("Elevation: %.2f cm\n"), SurfaceData.Height);
+
+	Message += FString::Printf(
+		TEXT("Normal: (%.3f, %.3f, %.3f)\n"),
+		SurfaceData.Normal.X,
+		SurfaceData.Normal.Y,
+		SurfaceData.Normal.Z);
+
+	Message += FString::Printf(
+		TEXT("Slope: %.2f deg | Grade: %.2f%%\n"),
+		SurfaceData.SlopeDegrees,
+		SurfaceData.SlopePercentage);
+
+	if (SurfaceData.bHasTerrainType)
+	{
+		Message += FString::Printf(TEXT("Terrain: %s"), *SurfaceData.TerrainType.Name);
+	}
+	else
+	{
+		Message += TEXT("Terrain: Unclassified");
+	}
+
+	ShowInspectionMessage(Message);
+}
+
+void UTerrainDebugComponent::ClearInspectorScreenMessage() const
+{
+#if !UE_BUILD_SHIPPING
+
+	if (GEngine)
+	{
+		GEngine->RemoveOnScreenDebugMessage(GetScreenMessageKey(100));
+	}
+
+#endif
+}
+
+void UTerrainDebugComponent::DrawSurfaceInspector() const
+{
+	if (!DebugSettings.bShowSurfaceInspector)
+	{
+		return;
+	}
+
+	FVector2D InspectionLocation;
+	FString SelectionMethod;
+
+	if (!TryGetInspectionLocation(InspectionLocation, SelectionMethod))
+	{
+		ShowInspectionMessage(TEXT("TERRAIN SURFACE INSPECTOR\nNo valid inspection location"));
+
+		return;
+	}
+
+	FTerrainSurfaceData SurfaceData;
+
+	bool bProcedural = false;
+
+	if (!TryGetInspectionSurfaceData(InspectionLocation, SurfaceData, bProcedural))
+	{
+		const FString Message = FString::Printf(
+			TEXT("TERRAIN SURFACE INSPECTOR\nSelection: %s\nLocation: %.2f, %.2f\nTerrain data unavailable"),
+			*SelectionMethod,
+			InspectionLocation.X,
+			InspectionLocation.Y);
+
+		ShowInspectionMessage(Message);
+
+		return;
+	}
+
+	DrawInspectionGeometry(SurfaceData);
+
+	DrawInspectionInformation(SurfaceData, bProcedural, SelectionMethod);
 }
