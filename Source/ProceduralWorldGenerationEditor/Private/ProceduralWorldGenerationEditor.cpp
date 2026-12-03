@@ -1,0 +1,81 @@
+﻿// Developed by Neko Creative Technologies
+
+#include "ProceduralWorldGenerationEditor.h"
+
+#include "Widgets/SPWGMonitor.h"
+
+#include "Framework/Docking/TabManager.h"
+#include "Framework/Commands/UIAction.h"
+#include "Widgets/Docking/SDockTab.h"
+#include "ToolMenus.h"
+
+#define LOCTEXT_NAMESPACE "FProceduralWorldGenerationEditorModule"
+
+const FName FProceduralWorldGenerationEditorModule::MonitorTabName(TEXT("PWGMonitor"));
+
+void FProceduralWorldGenerationEditorModule::StartupModule()
+{
+	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
+		MonitorTabName,
+		FOnSpawnTab::CreateRaw(this, &FProceduralWorldGenerationEditorModule::SpawnMonitorTab))
+		.SetDisplayName(LOCTEXT("MonitorTabTitle", "PWG Monitor"))
+		.SetTooltipText(LOCTEXT("MonitorTabTooltip", "Monitor procedural world generation performance."))
+		.SetMenuType(ETabSpawnerMenuType::Hidden);
+
+	UToolMenus::RegisterStartupCallback(
+		FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FProceduralWorldGenerationEditorModule::RegisterMenus));
+}
+
+void FProceduralWorldGenerationEditorModule::ShutdownModule()
+{
+	UToolMenus::UnRegisterStartupCallback(this);
+	UToolMenus::UnregisterOwner(this);
+
+	const TSharedPtr<SDockTab> ExistingTab = FGlobalTabmanager::Get()->FindExistingLiveTab(MonitorTabName);
+
+	if (ExistingTab.IsValid())
+	{
+		ExistingTab->RequestCloseTab();
+	}
+
+	FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(MonitorTabName);
+}
+
+void FProceduralWorldGenerationEditorModule::RegisterMenus()
+{
+	FToolMenuOwnerScoped OwnerScoped(this);
+
+	UToolMenu* Menu = UToolMenus::Get()->ExtendMenu(TEXT("LevelEditor.MainMenu.Window"));
+
+	if (!Menu)
+	{
+		return;
+	}
+
+	FToolMenuSection& Section = Menu->FindOrAddSection(TEXT("ProceduralWorldGeneration"));
+
+	Section.AddMenuEntry(
+		TEXT("OpenPWGMonitor"),
+		LOCTEXT("OpenMonitorLabel", "PWG Monitor"),
+		LOCTEXT("OpenMonitorTooltip", "Open the Procedural World Generation monitoring window."),
+		FSlateIcon(),
+		FUIAction(FExecuteAction::CreateRaw(this, &FProceduralWorldGenerationEditorModule::OpenMonitorWindow)));
+}
+
+void FProceduralWorldGenerationEditorModule::OpenMonitorWindow()
+{
+	FGlobalTabmanager::Get()->TryInvokeTab(MonitorTabName);
+}
+
+TSharedRef<SDockTab> FProceduralWorldGenerationEditorModule::SpawnMonitorTab(const FSpawnTabArgs& SpawnTabArgs)
+{
+	return SNew(SDockTab)
+		.TabRole(ETabRole::NomadTab)
+		[
+			SNew(SPWGMonitor)
+		];
+}
+
+#undef LOCTEXT_NAMESPACE
+
+IMPLEMENT_MODULE(FProceduralWorldGenerationEditorModule, ProceduralWorldGenerationEditor)
