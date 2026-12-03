@@ -7,6 +7,7 @@
 #include "../NoiseMap/NoiseMap.h"
 #include "Terrain/TerrainMeshData.h"
 #include "GameFramework/Actor.h"
+#include "TerrainGenerationScheduler.h"
 #include "TerrainChunk.generated.h"
 
 class UProceduralMeshComponent;
@@ -39,6 +40,14 @@ public:
 	int32 GetCurrentLOD() const { return CurrentLOD; }
 	int32 GetDesiredLOD() const { return DesiredLOD; }
 	int32 GetRequestedLOD() const { return RequestedLOD; }
+	
+	void SetGenerationScheduler(const TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe>& InScheduler)
+	{
+		GenerationScheduler = InScheduler;
+	}
+	
+protected:
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	
 private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
@@ -89,4 +98,8 @@ private:
 	
 	void RequestCollisionData();
 	void OnCollisionDataReceived(FTerrainMeshData MeshData);
+	
+	TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
+	
+	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion)> StartTask);
 };

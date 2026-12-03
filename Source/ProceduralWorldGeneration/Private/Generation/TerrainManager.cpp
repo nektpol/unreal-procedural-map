@@ -44,6 +44,27 @@ void ATerrainManager::BeginPlay()
 	GenerateTerrainChunks();
 }
 
+void ATerrainManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		if (APlayerController* PlayerController = World->GetFirstPlayerController())
+		{
+			PlayerController->OnPossessedPawnChanged.RemoveDynamic(this, &ATerrainManager::OnPossessedPawnChanged);
+		}
+	}
+
+	if (GenerationScheduler.IsValid())
+	{
+		GenerationScheduler->ClearPendingTasks();
+		GenerationScheduler.Reset();
+	}
+
+	Pawn = nullptr;
+
+	Super::EndPlay(EndPlayReason);
+}
+
 void ATerrainManager::OnPossessedPawnChanged(APawn* OldPawn, APawn* NewPawn)
 {
 	Pawn = NewPawn;
@@ -68,13 +89,18 @@ void ATerrainManager::GenerateTerrainChunks()
 
 void ATerrainManager::UpdateTerrain()
 {
+	if (!GenerationScheduler.IsValid())
+	{
+		GenerationScheduler = MakeShared<FTerrainGenerationScheduler, ESPMode::ThreadSafe>();
+	}
+
 	PawnLocation = GetPawnLocation();
 
 	RecycleDistantChunks();
 	GenerateMissingChunks();
 	UpdateChunkVisibility();
-	UE_LOG(ProceduralWorldGeneration, Log, TEXT("Assigned: %d | Pooled: %d | Total: %d"),
-		TerrainMap.Num(), ChunkPool.Num(), TerrainMap.Num() + ChunkPool.Num());
+
+	GenerationScheduler->Pump();
 }
 
 void ATerrainManager::GenerateMissingChunks()
@@ -127,14 +153,17 @@ void ATerrainManager::GenerateMissingChunks()
 
 void ATerrainManager::ClearTerrainChunks()
 {
-	const double StartTime = FPlatformTime::Seconds();
+	if (!GetWorld())
+	{
+		return;
+	}
+
+	if (GenerationScheduler.IsValid())
+	{
+		GenerationScheduler->ClearPendingTasks();
+	}
 
 	TArray<ATerrainChunk*> ChunksToDestroy;
-	
-	for (ATerrainChunk* Chunk : ChunksToDestroy)
-	{
-		Chunk->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
-	}
 
 	for (TActorIterator<ATerrainChunk> It(GetWorld()); It; ++It)
 	{
@@ -144,23 +173,14 @@ void ATerrainManager::ClearTerrainChunks()
 		}
 	}
 
-	UE_LOG(ProceduralWorldGeneration, Warning, TEXT("Clearing %d chunks"), ChunksToDestroy.Num());
-
 	for (ATerrainChunk* Chunk : ChunksToDestroy)
 	{
-		const double DestroyStartTime = FPlatformTime::Seconds();
-		const FString ChunkName = Chunk->GetName();
-
 		Chunk->Destroy();
-
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("Destroyed %s in %.2f ms"), *ChunkName, (FPlatformTime::Seconds() - DestroyStartTime) * 1000.0);
 	}
-	
+
 	TerrainMap.Empty();
 	ChunkPool.Empty();
 	LastFrameVisibleTerrainChunks.Empty();
-
-	UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ClearTerrainChunks completed in %.2f ms"), (FPlatformTime::Seconds() - StartTime) * 1000.0);
 }
 
 void ATerrainManager::UpdateChunkVisibility()
@@ -206,6 +226,8 @@ FVector ATerrainManager::GetPawnLocation() const
 
 void ATerrainManager::InitializeLODSettings()
 {
+	MaxViewDistance = 0.f;
+
 	if (LODSettings.IsEmpty())
 	{
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainManager::InitializeLODSettings - No LOD settings defined"));
@@ -217,7 +239,7 @@ void ATerrainManager::InitializeLODSettings()
 		return A.VisibleDistanceThreshold < B.VisibleDistanceThreshold;
 	});
 
-	MaxViewDistance = LODSettings.Last().VisibleDistanceThreshold;
+	MaxViewDistance = FMath::Max(0.f, LODSettings.Last().VisibleDistanceThreshold);
 }
 
 int32 ATerrainManager::GetLODForDistanceSquared(double DistanceSquared) const
@@ -351,6 +373,7 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 #endif
 
 	Chunk->SetChunkVisible(false);
+	Chunk->SetGenerationScheduler(GenerationScheduler);
 
 	return Chunk;
 }

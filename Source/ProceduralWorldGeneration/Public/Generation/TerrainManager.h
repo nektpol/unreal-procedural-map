@@ -6,6 +6,7 @@
 #include "GameFramework/Actor.h"
 #include "Generation/ChunkGenerationParameters.h"
 #include "Terrain/ChunkLODSettings.h"
+#include "TerrainGenerationScheduler.h"
 #include "TerrainManager.generated.h"
 
 class ATerrainChunk;
@@ -18,7 +19,7 @@ class PROCEDURALWORLDGENERATION_API ATerrainManager : public AActor
 public:
 
 	ATerrainManager();
-	virtual void BeginPlay() override;
+
 	
 	virtual void Tick(float DeltaSeconds) override;
 	
@@ -27,6 +28,10 @@ public:
 	
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Terrain")
 	void ClearTerrainChunks();
+	
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|LOD", meta = (AllowPrivateAccess = "true"))
@@ -44,7 +49,9 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UCurveFloat> HeightCurve;
 	
-	float MaxViewDistance;
+	TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
+	
+	float MaxViewDistance = 0;
 	
 	UPROPERTY(Transient, DuplicateTransient)
 	TMap<FIntPoint, TObjectPtr<ATerrainChunk>> TerrainMap;
@@ -65,7 +72,7 @@ private:
 	ATerrainChunk* AcquireChunk(const FIntPoint& ChunkCoord);
 	
 	UPROPERTY(Transient)
-	APawn* Pawn;
+	APawn* Pawn = nullptr;
 	
 	UFUNCTION()
 	void OnPossessedPawnChanged(APawn* OldPawn, APawn* NewPawn);
@@ -76,4 +83,6 @@ private:
 	bool CanRecycleChunk(const ATerrainChunk* Chunk) const;
 	void ReleaseChunk(ATerrainChunk* Chunk);
 	void RecycleDistantChunks();
+
+
 };
