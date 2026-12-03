@@ -25,85 +25,172 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	Tangents.Reset();
 	VertexColors.Reset();
 
-	TriangleIndex = 0;
-
 	const int32 Width = NoiseMap.GetWidth();
 	const int32 Height = NoiseMap.GetHeight();
 
-	if (!NoiseMap.IsValid() || Width < 2 || Height < 2 || CellSize <= 0.0f || !FMath::IsFinite(CellSize) || !FMath::IsFinite(HeightMultiplier))
+	if (!NoiseMap.IsValid() || Width < 2 || Height < 2 || CellSize <= 0.f || !FMath::IsFinite(CellSize) || !FMath::IsFinite(HeightMultiplier))
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Invalid parameters for mesh generation: Width=%d, Height=%d, CellSize=%f, HeightMultiplier=%f"), Width, Height, CellSize, HeightMultiplier);
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Invalid parameters"));
 		return;
 	}
-	
+
 	HeightCurve = InHeightCurve;
-	
-	LevelOfDetail = FMath::Clamp(InLevelOfDetail, 0, 6);;
-	const int32 MeshSimplificationIncrement = GetMeshSimplificationIncrement();
-	const int32 VerticesPerRow = (Width - 1) / MeshSimplificationIncrement + 1;
-	const int32 VerticesPerColumn = (Height - 1) / MeshSimplificationIncrement + 1;
+	LevelOfDetail = FMath::Clamp(InLevelOfDetail, 0, 6);
 
-	if ((Width - 1) % MeshSimplificationIncrement != 0 || (Height - 1) % MeshSimplificationIncrement != 0)
+	const int32 Increment = GetMeshSimplificationIncrement();
+
+	const int32 MaxX = Width - 1;
+	const int32 MaxY = Height - 1;
+
+	if (MaxX % Increment != 0 || MaxY % Increment != 0 || MaxX <= Increment * 2 || MaxY <= Increment * 2)
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Incompatible mesh dimensions: %dx%d, LOD: %d, Increment: %d"), Width, Height, LevelOfDetail, MeshSimplificationIncrement);
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Incompatible mesh dimensions"));
 		return;
 	}
 
-	const int64 NumVertices = static_cast<int64>(VerticesPerRow) * VerticesPerColumn;
-	if (NumVertices > MAX_int32)
+	const int32 InteriorWidth = MaxX / Increment - 1;
+	const int32 InteriorHeight = MaxY / Increment - 1;
+
+	const int64 InteriorVertexCount = static_cast<int64>(InteriorWidth) * InteriorHeight;
+	const int64 BoundaryVertexCount = 2LL * (static_cast<int64>(MaxX) + MaxY);
+	const int64 TotalVertexCount = InteriorVertexCount + BoundaryVertexCount;
+	const int64 TotalTriangleCount = 2LL * TotalVertexCount - BoundaryVertexCount - 2;
+
+	if (TotalVertexCount > MAX_int32 || TotalTriangleCount > MAX_int32 / 3)
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Too many vertices for mesh generation: %lld"), NumVertices);
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Mesh exceeds array limits"));
 		return;
 	}
-	
-	const int64 NumTriangleIndices = static_cast<int64>(VerticesPerRow - 1) * (VerticesPerColumn - 1) * 6;
-	if (NumTriangleIndices > MAX_int32)
+
+	Vertices.Reserve(static_cast<int32>(TotalVertexCount));
+	UVs.Reserve(static_cast<int32>(TotalVertexCount));
+	Triangles.Reserve(static_cast<int32>(TotalTriangleCount * 3));
+	Normals.Reserve(static_cast<int32>(TotalVertexCount));
+
+	// Generate interior vertices
+	for (int32 Y = Increment; Y < MaxY; Y += Increment)
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FTerrainMeshData::GenerateMeshData - Too many triangle indices for mesh generation: %lld"), NumTriangleIndices);
-		return;
-	}
-
-	Vertices.SetNumUninitialized(static_cast<int32>(NumVertices));
-	Triangles.SetNumUninitialized(static_cast<int32>(NumTriangleIndices));
-	UVs.SetNumUninitialized(static_cast<int32>(NumVertices));
-
-	const double TopLeftX = (Width - 1) * CellSize * -0.5;
-	const double TopLeftY = (Height - 1) * CellSize * 0.5;
-
-	int32 VertexIndex = 0;
-
-	for (int32 Y = 0; Y < Height; Y+= MeshSimplificationIncrement)
-	{
-		for (int32 X = 0; X < Width; X+= MeshSimplificationIncrement)
+		for (int32 X = Increment; X < MaxX; X += Increment)
 		{
-			const float NoiseValue = NoiseMap.Value(X, Y);
-			const float VertexHeight = NoiseValue * HeightMultiplier * GetCurveValue(NoiseValue);
-
-			Vertices[VertexIndex] = FVector(TopLeftX + X * CellSize, TopLeftY - Y * CellSize, VertexHeight);			
-			UVs[VertexIndex] = FVector2D(static_cast<double>(X) / (Width - 1), static_cast<double>(Y) / (Height - 1));
-
-			if (X < Width - 1 && Y < Height - 1)
-			{
-				AddTriangle(VertexIndex, VertexIndex + 1, VertexIndex + VerticesPerRow);
-				AddTriangle(VertexIndex + VerticesPerRow, VertexIndex + 1, VertexIndex + VerticesPerRow + 1);
-			}
-
-			VertexIndex++;
+			AddVertex(NoiseMap, X, Y, CellSize, HeightMultiplier);
 		}
 	}
 
-	check(VertexIndex == Vertices.Num());
-	check(TriangleIndex == Triangles.Num());
+	// Generate interior triangles
+	for (int32 Y = 0; Y < InteriorHeight - 1; Y++)
+	{
+		for (int32 X = 0; X < InteriorWidth - 1; X++)
+		{
+			const int32 Index = Y * InteriorWidth + X;
 
-	// UKismetProceduralMeshLibrary::CalculateTangentsForMesh(Vertices, Triangles, UVs, Normals, Tangents);
+			AddTriangle(Index, Index + 1, Index + InteriorWidth);
+			AddTriangle(Index + InteriorWidth, Index + 1, Index + InteriorWidth + 1);
+		}
+	}
+
+	// Generate the outer boundary clockwise
+	TArray<int32> Boundary;
+	Boundary.Reserve(static_cast<int32>(BoundaryVertexCount));
+
+	// Top edge
+	for (int32 X = 0; X < MaxX; X++)
+	{
+		Boundary.Add(AddVertex(NoiseMap, X, 0, CellSize, HeightMultiplier));
+	}
+
+	// Right edge
+	for (int32 Y = 0; Y < MaxY; Y++)
+	{
+		Boundary.Add(AddVertex(NoiseMap, MaxX, Y, CellSize, HeightMultiplier));
+	}
+
+	// Bottom edge
+	for (int32 X = MaxX; X > 0; X--)
+	{
+		Boundary.Add(AddVertex(NoiseMap, X, MaxY, CellSize, HeightMultiplier));
+	}
+
+	// Left edge
+	for (int32 Y = MaxY; Y > 0; Y--)
+	{
+		Boundary.Add(AddVertex(NoiseMap, 0, Y, CellSize, HeightMultiplier));
+	}
+
+	TArray<int32> OuterEdge;
+	TArray<int32> InnerEdge;
+
+	// Connect top edge
+	for (int32 X = 0; X <= MaxX; X++)
+	{
+		OuterEdge.Add(Boundary[X]);
+	}
+
+	for (int32 X = 0; X < InteriorWidth; X++)
+	{
+		InnerEdge.Add(X);
+	}
+
+	ConnectEdges(OuterEdge, InnerEdge);
+
+	OuterEdge.Reset();
+	InnerEdge.Reset();
+
+	// Connect right edge
+	for (int32 Y = 0; Y <= MaxY; Y++)
+	{
+		OuterEdge.Add(Boundary[MaxX + Y]);
+	}
+
+	for (int32 Y = 0; Y < InteriorHeight; Y++)
+	{
+		InnerEdge.Add(Y * InteriorWidth + InteriorWidth - 1);
+	}
+
+	ConnectEdges(OuterEdge, InnerEdge);
+
+	OuterEdge.Reset();
+	InnerEdge.Reset();
+
+	// Connect bottom edge
+	for (int32 X = 0; X <= MaxX; X++)
+	{
+		OuterEdge.Add(Boundary[MaxX + MaxY + X]);
+	}
+
+	for (int32 X = InteriorWidth - 1; X >= 0; X--)
+	{
+		InnerEdge.Add((InteriorHeight - 1) * InteriorWidth + X);
+	}
+
+	ConnectEdges(OuterEdge, InnerEdge);
+
+	OuterEdge.Reset();
+	InnerEdge.Reset();
+
+	// Connect left edge
+	for (int32 Y = 0; Y <= MaxY; Y++)
+	{
+		OuterEdge.Add(Boundary[(2 * MaxX + MaxY + Y) % Boundary.Num()]);
+	}
+
+	for (int32 Y = InteriorHeight - 1; Y >= 0; Y--)
+	{
+		InnerEdge.Add(Y * InteriorWidth);
+	}
+
+	ConnectEdges(OuterEdge, InnerEdge);
+
+	check(Vertices.Num() == TotalVertexCount);
+	check(UVs.Num() == TotalVertexCount);
+	check(Triangles.Num() == TotalTriangleCount * 3);
+	check(Normals.Num() == Vertices.Num());
 }
 
 void FTerrainMeshData::AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC)
 {
-	Triangles[TriangleIndex] = IndexA;
-	Triangles[TriangleIndex + 1] = IndexB;
-	Triangles[TriangleIndex + 2] = IndexC;
-	TriangleIndex += 3;
+	Triangles.Add(IndexA);
+	Triangles.Add(IndexB);
+	Triangles.Add(IndexC);
 }
 
 float FTerrainMeshData::GetCurveValue(const float Input) const
@@ -114,4 +201,72 @@ float FTerrainMeshData::GetCurveValue(const float Input) const
 int32 FTerrainMeshData::GetMeshSimplificationIncrement() const
 {
 	return LevelOfDetail == 0 ? 1 : LevelOfDetail * 2;
+}
+
+int32 FTerrainMeshData::AddVertex(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier)
+{
+	const int32 Width = NoiseMap.GetWidth();
+	const int32 Height = NoiseMap.GetHeight();
+
+	const double TopLeftX = (Width - 1) * CellSize * -0.5;
+	const double TopLeftY = (Height - 1) * CellSize * 0.5;
+
+	const float VertexHeight = GetTerrainHeight(NoiseMap, X, Y, HeightMultiplier);
+
+	UVs.Add(FVector2D(static_cast<double>(X) / (Width - 1), static_cast<double>(Y) / (Height - 1)));
+	Normals.Add(CalculateNormal(NoiseMap, X, Y, CellSize, HeightMultiplier));
+
+	return Vertices.Add(FVector(TopLeftX + X * CellSize, TopLeftY - Y * CellSize, VertexHeight));
+}
+
+void FTerrainMeshData::ConnectEdges(const TArray<int32>& OuterEdge, const TArray<int32>& InnerEdge)
+{
+	if (OuterEdge.Num() < 2 || InnerEdge.Num() < 2)
+	{
+		return;
+	}
+
+	const int32 OuterLast = OuterEdge.Num() - 1;
+	const int32 InnerLast = InnerEdge.Num() - 1;
+
+	int32 OuterIndex = 0;
+	int32 InnerIndex = 0;
+
+	while (OuterIndex < OuterLast || InnerIndex < InnerLast)
+	{
+		const bool bAdvanceOuter = OuterIndex < OuterLast &&
+			(InnerIndex == InnerLast ||
+			static_cast<int64>(OuterIndex + 1) * InnerLast <= static_cast<int64>(InnerIndex + 1) * OuterLast);
+
+		if (bAdvanceOuter)
+		{
+			AddTriangle(OuterEdge[OuterIndex], OuterEdge[OuterIndex + 1], InnerEdge[InnerIndex]);
+			OuterIndex++;
+		}
+		else
+		{
+			AddTriangle(OuterEdge[OuterIndex], InnerEdge[InnerIndex + 1], InnerEdge[InnerIndex]);
+			InnerIndex++;
+		}
+	}
+}
+
+float FTerrainMeshData::GetTerrainHeight(const FNoiseMap& NoiseMap, int32 X, int32 Y, float HeightMultiplier) const
+{
+	const float NoiseValue = NoiseMap.Value(X, Y);
+
+	return NoiseValue * HeightMultiplier * GetCurveValue(NoiseValue);
+}
+
+FVector FTerrainMeshData::CalculateNormal(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier) const
+{
+	const float Left = GetTerrainHeight(NoiseMap, X - 1, Y, HeightMultiplier);
+	const float Right = GetTerrainHeight(NoiseMap, X + 1, Y, HeightMultiplier);
+	const float Up = GetTerrainHeight(NoiseMap, X, Y - 1, HeightMultiplier);
+	const float Down = GetTerrainHeight(NoiseMap, X, Y + 1, HeightMultiplier);
+
+	const double SlopeX = (Right - Left) / (2.0 * CellSize);
+	const double SlopeY = (Up - Down) / (2.0 * CellSize);
+
+	return FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
 }

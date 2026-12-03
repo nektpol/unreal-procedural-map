@@ -6,6 +6,34 @@
 #include "Engine/Texture2D.h"
 #include "Math/RandomStream.h"
 
+FNoiseMap::FNoiseMap(const int32 InWidth, const int32 InHeight, FNoiseMapGenerationParameters InGenerationParameters)
+{
+	const int64 Num = static_cast<int64>(InWidth) * InHeight;
+	const int64 PaddedWidth = static_cast<int64>(InWidth) + Padding * 2;
+	const int64 PaddedHeight = static_cast<int64>(InHeight) + Padding * 2;
+
+	if (InWidth <= 0 || InHeight <= 0 || Num > MAX_int32 || PaddedWidth > MAX_int32 || PaddedHeight > MAX_int32)
+	{
+		return;
+	}
+
+	const int64 PaddedNum = PaddedWidth * PaddedHeight;
+
+	if (PaddedNum > MAX_int32)
+	{
+		return;
+	}
+
+	Width = InWidth;
+	Height = InHeight;
+
+	InGenerationParameters.Validate();
+	GenerationParameters = InGenerationParameters;
+
+	Values.Init(0.0f, static_cast<int32>(PaddedNum));
+	Colors.Init(FColor::Black, static_cast<int32>(Num));
+}
+
 bool FNoiseMap::IsValidCoordinate(const int32 X, const int32 Y) const
 {
 	return X >= 0 && X < Width && Y >= 0 && Y < Height;
@@ -13,13 +41,13 @@ bool FNoiseMap::IsValidCoordinate(const int32 X, const int32 Y) const
 
 float FNoiseMap::Value(const int32 X, const int32 Y) const
 {
-	if (!IsValidCoordinate(X, Y))
+	if (!IsValidPaddedCoordinate(X, Y))
 	{
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::Value - Invalid coordinate: (%d, %d)"), X, Y);
 		return 0.0f;
 	}
 
-	return Values[GetIndex(X, Y)];
+	return Values[GetPaddedIndex(X, Y)];
 }
 
 float FNoiseMap::ColorValue(const int32 X, const int32 Y) const
@@ -44,7 +72,8 @@ FColor FNoiseMap::GetColor(const int32 X, const int32 Y) const
 	return Colors[GetIndex(X, Y)];
 }
 
-FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeight, const FNoiseMapGenerationParameters& InGenerationParameters)
+FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeight, const FNoiseMapGenerationParameters& InGenerationParameters, 
+	const ENoiseNormalizeMode InNormalizeMode)
 {
 	FNoiseMap NoiseMap(MapWidth, MapHeight, InGenerationParameters);
         
@@ -73,9 +102,9 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeigh
 	const float HalfWidth = MapWidth * 0.5f;
 	const float HalfHeight = MapHeight * 0.5f;
 	
-	for (int32 Y = 0; Y < MapHeight; Y++)
+	for (int32 Y = -Padding; Y < MapHeight + Padding; Y++)
 	{
-		for (int32 X = 0; X < MapWidth; X++)
+		for (int32 X = -Padding; X < MapWidth + Padding; X++)
 		{
 			float Amplitude = 1.0f;
 			float Frequency = 1.0f;
@@ -83,8 +112,8 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeigh
                 
 			for (int32 Octave = 0; Octave < Params.Octaves; Octave++)
 			{
-				const double SampleX = (X - HalfWidth) * InvScale * Frequency + OctaveOffsets[Octave].X;
-				const double SampleY = (Y - HalfHeight) * InvScale * Frequency + OctaveOffsets[Octave].Y;
+				const double SampleX = (X - HalfWidth + OctaveOffsets[Octave].X) * InvScale * Frequency ;
+				const double SampleY = (Y - HalfHeight + OctaveOffsets[Octave].Y) * InvScale * Frequency;
 
 				const double PerlinValue = FMath::PerlinNoise2D(FVector2D(SampleX, SampleY));
 
@@ -97,7 +126,7 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeigh
 			NoiseMap.SetValue(X, Y, NoiseHeight);
 		}
 	}
-	NoiseMap.Normalize();
+	NoiseMap.Normalize(InNormalizeMode);
 
 	return NoiseMap;
 }
@@ -140,54 +169,66 @@ UTexture2D* FNoiseMap::GenerateNoiseTexture(const int32 MapWidth, const int32 Ma
 
 void FNoiseMap::GenerateColors()
 {
-	Colors.SetNumUninitialized(Values.Num());
+	Colors.SetNumUninitialized(Width * Height);
 
-	for (int32 Index = 0; Index < Values.Num(); Index++)
+	for (int32 Y = 0; Y < Height; Y++)
 	{
-		Colors[Index] = NoiseToColor(Values[Index]);
+		for (int32 X = 0; X < Width; X++)
+		{
+			Colors[GetIndex(X, Y)] = NoiseToColor(Value(X, Y));
+		}
 	}
 }
 
 void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes)
 {
-    if (!IsValid() || TerrainTypes.IsEmpty())
-    {
-    	UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GenerateColors - Invalid noise map or empty terrain types array"));
-        return;
-    }
+	if (!IsValid() || TerrainTypes.IsEmpty())
+	{
+		return;
+	}
 
-    TArray<FTerrainType> SortedTerrainTypes = TerrainTypes;
+	TArray<FTerrainType> SortedTerrainTypes = TerrainTypes;
 
-    SortedTerrainTypes.StableSort(
-        [](const FTerrainType& A, const FTerrainType& B)
-        {
-            return A.HeightThreshold < B.HeightThreshold;
-        }
-    );
+	SortedTerrainTypes.StableSort([](const FTerrainType& A, const FTerrainType& B)
+	{
+		return A.HeightThreshold < B.HeightThreshold;
+	});
 
-    for (int32 Index = 0; Index < Values.Num(); Index++)
-    {
-        const float TerrainHeight = Values[Index];
+	for (int32 Y = 0; Y < Height; Y++)
+	{
+		for (int32 X = 0; X < Width; X++)
+		{
+			const int32 Index = GetIndex(X, Y);
+			const float TerrainHeight = Value(X, Y);
 
-        // Fallback to the highest terrain region
-        Colors[Index] = SortedTerrainTypes.Last().Color;
+			Colors[Index] = SortedTerrainTypes.Last().Color;
 
-        for (const FTerrainType& TerrainType : SortedTerrainTypes)
-        {
-            if (TerrainHeight <= TerrainType.HeightThreshold)
-            {
-                Colors[Index] = TerrainType.Color;
-                break;
-            }
-        }
-    }
+			for (const FTerrainType& TerrainType : SortedTerrainTypes)
+			{
+				if (TerrainHeight <= TerrainType.HeightThreshold)
+				{
+					Colors[Index] = TerrainType.Color;
+					break;
+				}
+			}
+		}
+	}
 }
 
 bool FNoiseMap::IsValid() const
 {
-	const int64 Num = static_cast<int64>(Width) * Height;
+	if (Width <= 0 || Height <= 0)
+	{
+		return false;
+	}
 
-	return Width > 0 && Height > 0 && Num <= MAX_int32 && Values.Num() == Num && Colors.Num() == Num;
+	const int64 Num = static_cast<int64>(Width) * Height;
+	const int64 PaddedWidth = static_cast<int64>(Width) + Padding * 2;
+	const int64 PaddedHeight = static_cast<int64>(Height) + Padding * 2;
+
+	const int64 PaddedNum = PaddedWidth * PaddedHeight;
+
+	return Num <= MAX_int32 && PaddedNum <= MAX_int32 && Values.Num() == PaddedNum && Colors.Num() == Num;
 }
 
 int32 FNoiseMap::GetIndex(const int32 X, const int32 Y) const
@@ -197,27 +238,25 @@ int32 FNoiseMap::GetIndex(const int32 X, const int32 Y) const
 
 void FNoiseMap::SetValue(const int32 X, const int32 Y, const float InValue)
 {
-	if (!IsValidCoordinate(X, Y))
+	if (!IsValidPaddedCoordinate(X, Y))
 	{
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::SetValue - Invalid coordinate: (%d, %d)"), X, Y);
 		return;
 	}
 
-	Values[GetIndex(X, Y)] = InValue;
+	Values[GetPaddedIndex(X, Y)] = InValue;
 }
+
 
 void FNoiseMap::SetValueAndColor(const int32 X, const int32 Y, const float InValue, const FColor InColor)
 {
 	if (!IsValidCoordinate(X, Y))
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::SetValueAndColor - Invalid coordinate: (%d, %d)"), X, Y);
 		return;
 	}
 
-	const int32 Index = GetIndex(X, Y);
-
-	Values[Index] = InValue;
-	Colors[Index] = InColor;
+	Values[GetPaddedIndex(X, Y)] = InValue;
+	Colors[GetIndex(X, Y)] = InColor;
 }
 
 FColor FNoiseMap::NoiseToColor(const float NoiseValue)
@@ -227,7 +266,7 @@ FColor FNoiseMap::NoiseToColor(const float NoiseValue)
 	return FColor(Gray, Gray, Gray, 255);
 }
 
-void FNoiseMap::Normalize()
+void FNoiseMap::Normalize(ENoiseNormalizeMode NormalizeMode)
 {
 	if (!IsValid())
 	{
@@ -235,13 +274,35 @@ void FNoiseMap::Normalize()
 		return;
 	}
 
-	float MinValue = TNumericLimits<float>::Max();
-	float MaxValue = TNumericLimits<float>::Lowest();
+	float MinValue = BIG_NUMBER;
+	float MaxValue = -BIG_NUMBER;
 
-	for (const float Value : Values)
+	if (NormalizeMode == ENoiseNormalizeMode::Local)
 	{
-		MinValue = FMath::Min(MinValue, Value);
-		MaxValue = FMath::Max(MaxValue, Value);
+		for (int32 Y = 0; Y < Height; Y++)
+		{
+			for (int32 X = 0; X < Width; X++)
+			{
+				const float NoiseValue = Value(X, Y);
+
+				MinValue = FMath::Min(MinValue, NoiseValue);
+				MaxValue = FMath::Max(MaxValue, NoiseValue);
+			}
+		}
+	}
+	else
+	{
+		float MaxAmplitude = 0.0f;
+		float Amplitude = 1.0f;
+
+		for (int32 Octave = 0; Octave < GenerationParameters.Octaves; Octave++)
+		{
+			MaxAmplitude += Amplitude;
+			Amplitude *= GenerationParameters.Persistence;
+		}
+
+		MinValue = -MaxAmplitude;
+		MaxValue = MaxAmplitude;
 	}
 
 	const float Range = MaxValue - MinValue;
@@ -249,17 +310,27 @@ void FNoiseMap::Normalize()
 	if (FMath::IsNearlyZero(Range))
 	{
 		Values.Init(0.5f, Values.Num());
-		Colors.Init(NoiseToColor(0.5f), Colors.Num());
-
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::Normalize - All values are the same"));
-		return;
 	}
-
-	const float InvRange = 1.0f / Range;
-
-	for (int32 Index = 0; Index < Values.Num(); Index++)
+	else
 	{
-		Values[Index] = (Values[Index] - MinValue) * InvRange;
-		Colors[Index] = NoiseToColor(Values[Index]);
+		const float InvRange = 1.0f / Range;
+
+		for (float& Value : Values)
+		{
+			Value = FMath::Clamp((Value - MinValue) * InvRange, 0.0f, 1.0f);
+		}
 	}
+
+	GenerateColors();
 }
+
+bool FNoiseMap::IsValidPaddedCoordinate(const int32 X, const int32 Y) const
+{
+	return X >= -Padding && X < Width + Padding && Y >= -Padding && Y < Height + Padding;
+}
+
+int32 FNoiseMap::GetPaddedIndex(const int32 X, const int32 Y) const
+{
+	return (Y + Padding) * GetPaddedWidth() + X + Padding;
+}
+

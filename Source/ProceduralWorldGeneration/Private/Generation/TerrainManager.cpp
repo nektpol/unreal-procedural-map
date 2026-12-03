@@ -110,7 +110,13 @@ void ATerrainManager::GenerateMissingChunks()
 
 				if (IsValid(NewChunk))
 				{
-					NewChunk->SetChunkParameters(ChunkGenerationParameters);
+					FChunkGenerationParameters ChunkParams = ChunkGenerationParameters;
+
+					const double SampleSize = ChunkParams.MapChunkSize - 1;
+
+					ChunkParams.NoiseGenerationParameters.Offset += FVector2D(ChunkCoord.X * SampleSize, -ChunkCoord.Y * SampleSize);
+
+					NewChunk->SetChunkParameters(ChunkParams);
 					NewChunk->FinishSpawning(ChunkTransform);
 					NewChunk->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
 #if WITH_EDITOR
