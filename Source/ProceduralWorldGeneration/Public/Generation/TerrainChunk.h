@@ -23,6 +23,7 @@ public:
 	
 	void SetChunkParameters(const FChunkGenerationParameters& InParameters);
 	void SetCollisionRequired(bool bRequired);
+	void ResetChunk();
 	
 	UFUNCTION(BlueprintCallable, Category = "Map Generation")
 	void GenerateChunk();
@@ -49,45 +50,43 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Map Generation", meta = (AllowPrivateAccess = "true"))
 	FChunkGenerationParameters GenerationParameters;
 	
+	UPROPERTY(Transient, BlueprintReadOnly,Category = "Map Generation|Generated Data",meta = (AllowPrivateAccess = "true"))
+	FNoiseMap NoiseMap;
+
+	UPROPERTY(Transient, BlueprintReadOnly,Category = "Map Generation|Generated Data",meta = (AllowPrivateAccess = "true"))
+	FTerrainMeshData TerrainMeshData;
+	
+	uint64 GenerationID = 0;
+	
 	int32 CurrentLOD = INDEX_NONE;
 	int32 DesiredLOD = INDEX_NONE;
 	int32 RequestedLOD = INDEX_NONE;
-	
-	UPROPERTY(Transient, BlueprintReadOnly,
-		Category = "Map Generation|Generated Data",
-		meta = (AllowPrivateAccess = "true"))
-	FNoiseMap NoiseMap;
-
-	UPROPERTY(Transient, BlueprintReadOnly,
-		Category = "Map Generation|Generated Data",
-		meta = (AllowPrivateAccess = "true"))
-	FTerrainMeshData TerrainMeshData;
 	
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> TerrainMaterialInstance;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> NoiseMapMaterialInstance;
 	
+	bool bNoiseMapRequested = false;
+	bool bCollisionRequired = false;
+	bool bCollisionDataRequested = false;
+	bool bCollisionMeshGenerated = false;
+	
+	void InvalidateGenerationRequests();
+	
 	bool EnsureNoiseMap();
 	void GeneratePlane();
 	void GenerateNoiseMap();
 	
 	void ApplyColoredTextureToMesh();
-	
 	void InitializeMaterials();
 	
-	bool bNoiseMapRequested = false;
-
 	void RequestNoiseMap();
 	void OnNoiseMapReceived(FNoiseMap InNoiseMap);
 
 	void RequestMeshData();
 	void OnMeshDataReceived(FTerrainMeshData MeshData);
 	
-	bool bCollisionRequired = false;
-	bool bCollisionDataRequested = false;
-	bool bCollisionMeshGenerated = false;
-
 	void RequestCollisionData();
 	void OnCollisionDataReceived(FTerrainMeshData MeshData);
 };

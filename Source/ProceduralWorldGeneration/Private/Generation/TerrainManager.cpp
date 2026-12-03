@@ -70,63 +70,57 @@ void ATerrainManager::UpdateTerrain()
 {
 	PawnLocation = GetPawnLocation();
 
+	RecycleDistantChunks();
 	GenerateMissingChunks();
 	UpdateChunkVisibility();
+	UE_LOG(ProceduralWorldGeneration, Log, TEXT("Assigned: %d | Pooled: %d | Total: %d"),
+		TerrainMap.Num(), ChunkPool.Num(), TerrainMap.Num() + ChunkPool.Num());
 }
+
 void ATerrainManager::GenerateMissingChunks()
 {
-	if (!GetWorld() || ChunkGenerationParameters.MapChunkSize < 2 || ChunkGenerationParameters.CellSize <= 0.f)
+	if (!GetWorld())
 	{
 		return;
 	}
 
 	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
-	const int32 ChunksVisibleInViewDst = FMath::CeilToInt(MaxViewDistance / ChunkWorldSize);
 
-	const int32 CurrentChunkCoordX = FMath::RoundToInt(PawnLocation.X / ChunkWorldSize);
-	const int32 CurrentChunkCoordY = FMath::RoundToInt(PawnLocation.Y / ChunkWorldSize);
-
-	for (int32 OffsetY = -ChunksVisibleInViewDst; OffsetY <= ChunksVisibleInViewDst; OffsetY++)
+	if (!FMath::IsFinite(ChunkWorldSize) || ChunkWorldSize <= 0.0)
 	{
-		for (int32 OffsetX = -ChunksVisibleInViewDst; OffsetX <= ChunksVisibleInViewDst; OffsetX++)
+		return;
+	}
+
+	const int32 ChunkViewRadius = FMath::CeilToInt(MaxViewDistance / ChunkWorldSize);
+
+	const FIntPoint CurrentChunkCoord(
+		FMath::RoundToInt(PawnLocation.X / ChunkWorldSize),
+		FMath::RoundToInt(PawnLocation.Y / ChunkWorldSize));
+
+	for (int32 Y = -ChunkViewRadius; Y <= ChunkViewRadius; Y++)
+	{
+		for (int32 X = -ChunkViewRadius; X <= ChunkViewRadius; X++)
 		{
-			const FIntPoint ChunkCoord(CurrentChunkCoordX + OffsetX, CurrentChunkCoordY + OffsetY);
+			const FIntPoint ChunkCoord = CurrentChunkCoord + FIntPoint(X, Y);
 
-			if (!TerrainMap.Contains(ChunkCoord) || !IsValid(TerrainMap[ChunkCoord]))
+			if (const auto* ExistingChunk = TerrainMap.Find(ChunkCoord))
 			{
-				const FVector ChunkPosition(ChunkCoord.X * ChunkWorldSize, ChunkCoord.Y * ChunkWorldSize, 0);
-				const FTransform ChunkTransform(FRotator::ZeroRotator, ChunkPosition);
-
-				FActorSpawnParameters SpawnParameters;
-				SpawnParameters.Owner = this;
-				SpawnParameters.bDeferConstruction = true;
-
-				if (!GetWorld()->IsGameWorld())
+				if (IsValid(ExistingChunk->Get()))
 				{
-					SpawnParameters.ObjectFlags |= RF_Transient | RF_DuplicateTransient;
-				}
-
-				ATerrainChunk* NewChunk = GetWorld()->SpawnActor<ATerrainChunk>(ATerrainChunk::StaticClass(), ChunkTransform, SpawnParameters);
-
-				if (IsValid(NewChunk))
-				{
-					FChunkGenerationParameters ChunkParams = ChunkGenerationParameters;
-
-					const double SampleSize = ChunkParams.MapChunkSize - 1;
-
-					ChunkParams.NoiseGenerationParameters.Offset += FVector2D(ChunkCoord.X * SampleSize, -ChunkCoord.Y * SampleSize);
-
-					NewChunk->SetChunkParameters(ChunkParams);
-					NewChunk->FinishSpawning(ChunkTransform);
-					NewChunk->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
-#if WITH_EDITOR
-					NewChunk->SetActorLabel(FString::Printf(TEXT("TerrainChunk [%d, %d]"), ChunkCoord.X, ChunkCoord.Y));
-#endif
-					NewChunk->GenerateChunk();
-
-					TerrainMap.Add(ChunkCoord, NewChunk);
+					continue;
 				}
 			}
+
+			ATerrainChunk* Chunk = AcquireChunk(ChunkCoord);
+
+			if (!IsValid(Chunk))
+			{
+				continue;
+			}
+
+			TerrainMap.Add(ChunkCoord, Chunk);
+
+			Chunk->GenerateChunk();
 		}
 	}
 }
@@ -161,8 +155,9 @@ void ATerrainManager::ClearTerrainChunks()
 
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("Destroyed %s in %.2f ms"), *ChunkName, (FPlatformTime::Seconds() - DestroyStartTime) * 1000.0);
 	}
-
+	
 	TerrainMap.Empty();
+	ChunkPool.Empty();
 	LastFrameVisibleTerrainChunks.Empty();
 
 	UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ClearTerrainChunks completed in %.2f ms"), (FPlatformTime::Seconds() - StartTime) * 1000.0);
@@ -236,4 +231,126 @@ int32 ATerrainManager::GetLODForDistanceSquared(double DistanceSquared) const
 	}
 
 	return INDEX_NONE;
+}
+
+bool ATerrainManager::CanRecycleChunk(const ATerrainChunk* Chunk) const
+{
+	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	const FVector2D ViewerPosition(PawnLocation.X, PawnLocation.Y);
+
+	const double EffectiveRetentionDistance = FMath::Max(RetentionDistance, MaxViewDistance);
+	const double RetentionDistanceSquared = FMath::Square(EffectiveRetentionDistance);
+
+	return Chunk->GetSquaredDistanceToChunk(ViewerPosition) > RetentionDistanceSquared;
+}
+
+void ATerrainManager::ReleaseChunk(ATerrainChunk* Chunk)
+{
+	if (!IsValid(Chunk))
+	{
+		return;
+	}
+
+	Chunk->ResetChunk();
+
+	ChunkPool.Add(Chunk);
+
+#if WITH_EDITOR
+	Chunk->SetActorLabel(TEXT("TerrainChunk [Pooled]"));
+#endif
+}
+
+void ATerrainManager::RecycleDistantChunks()
+{
+	for (auto It = TerrainMap.CreateIterator(); It; ++It)
+	{
+		ATerrainChunk* Chunk = It.Value().Get();
+
+		if (!IsValid(Chunk))
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+
+		if (!CanRecycleChunk(Chunk))
+		{
+			continue;
+		}
+
+		It.RemoveCurrent();
+
+		ReleaseChunk(Chunk);
+	}
+}
+
+ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
+{
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	const FVector ChunkLocation(ChunkCoord.X * ChunkWorldSize, ChunkCoord.Y * ChunkWorldSize, 0.0);
+	const FTransform ChunkTransform(FRotator::ZeroRotator, ChunkLocation);
+
+	FChunkGenerationParameters ChunkParams = ChunkGenerationParameters;
+
+	const double SampleSize = ChunkParams.MapChunkSize - 1;
+
+	ChunkParams.NoiseGenerationParameters.Offset += FVector2D(ChunkCoord.X * SampleSize, -ChunkCoord.Y * SampleSize);
+
+	ATerrainChunk* Chunk = nullptr;
+
+	// Attempt to reuse an existing actor
+	while (!ChunkPool.IsEmpty())
+	{
+		Chunk = ChunkPool.Pop(EAllowShrinking::No).Get();
+
+		if (IsValid(Chunk))
+		{
+			break;
+		}
+
+		Chunk = nullptr;
+	}
+
+	if (IsValid(Chunk))
+	{
+		Chunk->SetActorTransform(ChunkTransform);
+		Chunk->SetChunkParameters(ChunkParams);
+	}
+	else
+	{
+		FActorSpawnParameters SpawnParameters;
+
+		SpawnParameters.Owner = this;
+		SpawnParameters.bDeferConstruction = true;
+		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+		if (!GetWorld()->IsGameWorld())
+		{
+			SpawnParameters.ObjectFlags |= RF_Transient | RF_DuplicateTransient;
+		}
+
+		Chunk = GetWorld()->SpawnActor<ATerrainChunk>(ATerrainChunk::StaticClass(), ChunkTransform, SpawnParameters);
+
+		if (!IsValid(Chunk))
+		{
+			return nullptr;
+		}
+
+		Chunk->SetChunkParameters(ChunkParams);
+		Chunk->FinishSpawning(ChunkTransform);
+
+		Chunk->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
+	}
+
+#if WITH_EDITOR
+	Chunk->SetActorLabel(FString::Printf(TEXT("TerrainChunk [%d, %d]"), ChunkCoord.X, ChunkCoord.Y));
+#endif
+
+	Chunk->SetChunkVisible(false);
+
+	return Chunk;
 }

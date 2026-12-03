@@ -37,18 +37,23 @@ ATerrainChunk::ATerrainChunk()
 	CollisionMesh->SetGenerateOverlapEvents(false);
 	CollisionMesh->SetCanEverAffectNavigation(false);
 
-	CollisionMesh->bUseAsyncCooking = true;
+	CollisionMesh->bUseAsyncCooking = false;
 	CollisionMesh->bUseComplexAsSimpleCollision = true;
 }
 
-void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InParameters)
+void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGenerationParameters)
 {
-	DesiredLOD = GenerationParameters.LevelOfDetail;
-	CurrentLOD = INDEX_NONE;
-	RequestedLOD = INDEX_NONE;
-	
-	GenerationParameters = InParameters;
+	InvalidateGenerationRequests();
+
+	GenerationParameters = InGenerationParameters;
+
 	NoiseMap = FNoiseMap();
+
+	CurrentLOD = INDEX_NONE;
+	DesiredLOD = GenerationParameters.LevelOfDetail;
+
+	bCollisionRequired = false;
+	bCollisionMeshGenerated = false;
 }
 
 void ATerrainChunk::GenerateChunk()
@@ -98,6 +103,36 @@ void ATerrainChunk::GenerateChunk()
 void ATerrainChunk::GenerateNoiseMap()
 {
 	NoiseMap = FNoiseMap::GenerateNoiseMap(GenerationParameters.MapChunkSize, GenerationParameters.MapChunkSize, GenerationParameters.NoiseGenerationParameters);
+}
+
+void ATerrainChunk::ResetChunk()
+{
+	InvalidateGenerationRequests();
+
+	SetChunkVisible(false);
+
+	CollisionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	bCollisionRequired = false;
+	bCollisionMeshGenerated = false;
+
+	CurrentLOD = INDEX_NONE;
+	DesiredLOD = INDEX_NONE;
+
+	NoiseMap = FNoiseMap();
+
+	TerrainMesh->ClearAllMeshSections();
+	CollisionMesh->ClearAllMeshSections();
+
+	if (IsValid(TerrainMaterialInstance))
+	{
+		TerrainMaterialInstance->SetTextureParameterValue(TEXT("Texture"), nullptr);
+	}
+
+	if (IsValid(NoiseMapMaterialInstance))
+	{
+		NoiseMapMaterialInstance->SetTextureParameterValue(TEXT("Texture"), nullptr);
+	}
 }
 
 void ATerrainChunk::ApplyColoredTextureToMesh()
@@ -248,14 +283,21 @@ void ATerrainChunk::RequestNoiseMap()
 
 	bNoiseMapRequested = true;
 
-	TWeakObjectPtr<ATerrainChunk> WeakThis(this);
+	const uint64 RequestID = GenerationID;
+	const TWeakObjectPtr<ATerrainChunk> WeakThis(this);
 
-	FTerrainGenerationTask::RequestNoiseMap(GenerationParameters.MapChunkSize, GenerationParameters.MapChunkSize, GenerationParameters.NoiseGenerationParameters,
-		[WeakThis](FNoiseMap InNoiseMap)
+	FTerrainGenerationTask::RequestNoiseMap(
+		GenerationParameters.MapChunkSize,
+		GenerationParameters.MapChunkSize,
+		GenerationParameters.NoiseGenerationParameters,
+		[WeakThis, RequestID](FNoiseMap GeneratedNoiseMap)
 		{
 			if (ATerrainChunk* Chunk = WeakThis.Get())
 			{
-				Chunk->OnNoiseMapReceived(MoveTemp(InNoiseMap));
+				if (Chunk->GenerationID == RequestID)
+				{
+					Chunk->OnNoiseMapReceived(MoveTemp(GeneratedNoiseMap));
+				}
 			}
 		});
 }
@@ -288,7 +330,8 @@ void ATerrainChunk::RequestMeshData()
 
 	RequestedLOD = DesiredLOD;
 
-	TWeakObjectPtr<ATerrainChunk> WeakThis(this);
+	const uint64 RequestID = GenerationID;
+	const TWeakObjectPtr<ATerrainChunk> WeakThis(this);
 
 	FTerrainGenerationTask::RequestMeshData(
 		NoiseMap,
@@ -296,11 +339,14 @@ void ATerrainChunk::RequestMeshData()
 		GenerationParameters.GetScaledHeightMultiplier(),
 		GenerationParameters.HeightCurve,
 		RequestedLOD,
-		[WeakThis](FTerrainMeshData MeshData)
+		[WeakThis, RequestID](FTerrainMeshData MeshData)
 		{
 			if (ATerrainChunk* Chunk = WeakThis.Get())
 			{
-				Chunk->OnMeshDataReceived(MoveTemp(MeshData));
+				if (Chunk->GenerationID == RequestID)
+				{
+					Chunk->OnMeshDataReceived(MoveTemp(MeshData));
+				}
 			}
 		});
 }
@@ -369,6 +415,7 @@ void ATerrainChunk::RequestCollisionData()
 
 	bCollisionDataRequested = true;
 
+	const uint64 RequestID = GenerationID;
 	const TWeakObjectPtr<ATerrainChunk> WeakThis(this);
 
 	FTerrainGenerationTask::RequestMeshData(
@@ -377,11 +424,14 @@ void ATerrainChunk::RequestCollisionData()
 		GenerationParameters.GetScaledHeightMultiplier(),
 		GenerationParameters.HeightCurve,
 		GenerationParameters.CollisionLOD,
-		[WeakThis](FTerrainMeshData MeshData)
+		[WeakThis, RequestID](FTerrainMeshData MeshData)
 		{
 			if (ATerrainChunk* Chunk = WeakThis.Get())
 			{
-				Chunk->OnCollisionDataReceived(MoveTemp(MeshData));
+				if (Chunk->GenerationID == RequestID)
+				{
+					Chunk->OnCollisionDataReceived(MoveTemp(MeshData));
+				}
 			}
 		});
 }
@@ -412,4 +462,14 @@ void ATerrainChunk::OnCollisionDataReceived(FTerrainMeshData MeshData)
 		true);
 
 	bCollisionMeshGenerated = true;
+}
+
+void ATerrainChunk::InvalidateGenerationRequests()
+{
+	++GenerationID;
+
+	bNoiseMapRequested = false;
+	bCollisionDataRequested = false;
+
+	RequestedLOD = INDEX_NONE;
 }
