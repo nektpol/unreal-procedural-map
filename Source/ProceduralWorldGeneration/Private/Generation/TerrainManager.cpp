@@ -60,6 +60,9 @@ void ATerrainManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		GenerationScheduler.Reset();
 	}
 
+	ReadinessRequests.Empty();
+	LastReportedReadyChunks.Empty();
+
 	Pawn = nullptr;
 
 	Super::EndPlay(EndPlayReason);
@@ -110,11 +113,13 @@ void ATerrainManager::UpdateTerrain()
 
 	GenerationScheduler->ProcessCompletedResults();
 	GenerationScheduler->Pump();
+
+	UpdateReadinessRequests();
 }
 
 void ATerrainManager::GenerateMissingChunks()
 {
-	if (!GetWorld())
+	if (!GetWorld() || LODSettings.IsEmpty())
 	{
 		return;
 	}
@@ -127,10 +132,7 @@ void ATerrainManager::GenerateMissingChunks()
 	}
 
 	const int32 ChunkViewRadius = FMath::CeilToInt(MaxViewDistance / ChunkWorldSize);
-
-	const FIntPoint CurrentChunkCoord(
-		FMath::RoundToInt(PawnLocation.X / ChunkWorldSize),
-		FMath::RoundToInt(PawnLocation.Y / ChunkWorldSize));
+	const FIntPoint CurrentChunkCoord = GetChunkCoordinate(PawnLocation);
 
 	for (int32 Y = -ChunkViewRadius; Y <= ChunkViewRadius; Y++)
 	{
@@ -138,12 +140,9 @@ void ATerrainManager::GenerateMissingChunks()
 		{
 			const FIntPoint ChunkCoord = CurrentChunkCoord + FIntPoint(X, Y);
 
-			if (const auto* ExistingChunk = TerrainMap.Find(ChunkCoord))
+			if (IsValid(GetChunkAtCoordinate(ChunkCoord)))
 			{
-				if (IsValid(ExistingChunk->Get()))
-				{
-					continue;
-				}
+				continue;
 			}
 
 			ATerrainChunk* Chunk = AcquireChunk(ChunkCoord);
@@ -190,6 +189,201 @@ void ATerrainManager::ClearTerrainChunks()
 	TerrainMap.Empty();
 	ChunkPool.Empty();
 	LastFrameVisibleTerrainChunks.Empty();
+}
+
+FIntPoint ATerrainManager::GetChunkCoordinate(const FVector& WorldLocation) const
+{
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	if (!FMath::IsFinite(ChunkWorldSize) || ChunkWorldSize <= 0.0)
+	{
+		return FIntPoint::ZeroValue;
+	}
+
+	return FIntPoint(
+		FMath::RoundToInt(WorldLocation.X / ChunkWorldSize),
+		FMath::RoundToInt(WorldLocation.Y / ChunkWorldSize));
+}
+
+FVector ATerrainManager::GetChunkWorldLocation(const FIntPoint& ChunkCoord) const
+{
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	return FVector(ChunkCoord.X * ChunkWorldSize, ChunkCoord.Y * ChunkWorldSize, 0.0);
+}
+
+ATerrainChunk* ATerrainManager::GetChunkAtCoordinate(const FIntPoint& ChunkCoord) const
+{
+	const TObjectPtr<ATerrainChunk>* Chunk = TerrainMap.Find(ChunkCoord);
+
+	if (!Chunk || !IsValid(Chunk->Get()))
+	{
+		return nullptr;
+	}
+
+	return Chunk->Get();
+}
+
+ATerrainChunk* ATerrainManager::GetChunkAtLocation(const FVector& WorldLocation) const
+{
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	if (!FMath::IsFinite(ChunkWorldSize) || ChunkWorldSize <= 0.0)
+	{
+		return nullptr;
+	}
+
+	return GetChunkAtCoordinate(GetChunkCoordinate(WorldLocation));
+}
+
+bool ATerrainManager::IsChunkReady(const FIntPoint& ChunkCoord, ETerrainReadinessType ReadinessType) const
+{
+	const ATerrainChunk* Chunk = GetChunkAtCoordinate(ChunkCoord);
+
+	return IsValid(Chunk) && Chunk->IsReady(ReadinessType);
+}
+
+bool ATerrainManager::IsLocationReady(const FVector& WorldLocation, ETerrainReadinessType ReadinessType) const
+{
+	const ATerrainChunk* Chunk = GetChunkAtLocation(WorldLocation);
+
+	return IsValid(Chunk) && Chunk->IsReady(ReadinessType);
+}
+
+bool ATerrainManager::IsAreaReady(const FVector& WorldLocation, float Radius, ETerrainReadinessType ReadinessType) const
+{
+	return GetAreaReadinessProgress(WorldLocation, Radius, ReadinessType).bIsReady;
+}
+
+FTerrainReadinessProgress ATerrainManager::GetAreaReadinessProgress(const FVector& WorldLocation, float Radius, ETerrainReadinessType ReadinessType) const
+{
+	FTerrainReadinessProgress Result;
+
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	if (!FMath::IsFinite(ChunkWorldSize) || ChunkWorldSize <= 0.0 || !FMath::IsFinite(Radius) || Radius < 0.f)
+	{
+		return Result;
+	}
+
+	if (Radius == 0.f)
+	{
+		Result.RequiredChunks = 1;
+		Result.ReadyChunks = IsLocationReady(WorldLocation, ReadinessType) ? 1 : 0;
+		Result.UpdateProgress();
+
+		return Result;
+	}
+
+	const FVector2D Center(WorldLocation.X, WorldLocation.Y);
+	const double HalfSize = ChunkWorldSize * 0.5;
+	const double RadiusSquared = FMath::Square(static_cast<double>(Radius));
+
+	const int32 MinX = FMath::CeilToInt((Center.X - Radius - HalfSize) / ChunkWorldSize);
+	const int32 MaxX = FMath::FloorToInt((Center.X + Radius + HalfSize) / ChunkWorldSize);
+	const int32 MinY = FMath::CeilToInt((Center.Y - Radius - HalfSize) / ChunkWorldSize);
+	const int32 MaxY = FMath::FloorToInt((Center.Y + Radius + HalfSize) / ChunkWorldSize);
+
+	const FVector2D ChunkExtent(HalfSize, HalfSize);
+
+	for (int32 Y = MinY; Y <= MaxY; Y++)
+	{
+		for (int32 X = MinX; X <= MaxX; X++)
+		{
+			const FIntPoint ChunkCoord(X, Y);
+			const FVector2D ChunkCenter(X * ChunkWorldSize, Y * ChunkWorldSize);
+			const FBox2D ChunkBounds(ChunkCenter - ChunkExtent, ChunkCenter + ChunkExtent);
+
+			if (ChunkBounds.ComputeSquaredDistanceToPoint(Center) > RadiusSquared)
+			{
+				continue;
+			}
+
+			++Result.RequiredChunks;
+
+			if (IsChunkReady(ChunkCoord, ReadinessType))
+			{
+				++Result.ReadyChunks;
+			}
+		}
+	}
+
+	Result.UpdateProgress();
+
+	return Result;
+}
+
+FGuid ATerrainManager::RequestAreaReadiness(const FVector& WorldLocation, float Radius, ETerrainReadinessType ReadinessType)
+{
+	if (!FMath::IsFinite(Radius) || Radius < 0.f || WorldLocation.ContainsNaN())
+	{
+		return FGuid();
+	}
+
+	FTerrainReadinessRequest Request;
+
+	Request.RequestID = FGuid::NewGuid();
+	Request.WorldLocation = WorldLocation;
+	Request.Radius = Radius;
+	Request.ReadinessType = ReadinessType;
+
+	const FGuid RequestID = Request.RequestID;
+
+	ReadinessRequests.Add(RequestID, MoveTemp(Request));
+
+	return RequestID;
+}
+
+void ATerrainManager::UpdateReadinessRequests()
+{
+	if (ReadinessRequests.IsEmpty() || bProcessingReadinessRequests)
+	{
+		return;
+	}
+
+	TGuardValue<bool> ProcessingGuard(bProcessingReadinessRequests, true);
+
+	TArray<FGuid> RequestIDs;
+	ReadinessRequests.GenerateKeyArray(RequestIDs);
+
+	for (const FGuid& RequestID : RequestIDs)
+	{
+		const FTerrainReadinessRequest* Request = ReadinessRequests.Find(RequestID);
+
+		if (!Request)
+		{
+			continue;
+		}
+
+		const FTerrainReadinessProgress Progress = GetAreaReadinessProgress(
+			Request->WorldLocation,
+			Request->Radius,
+			Request->ReadinessType);
+
+		const int32* LastReadyCount = LastReportedReadyChunks.Find(RequestID);
+
+		if (!LastReadyCount || *LastReadyCount != Progress.ReadyChunks)
+		{
+			LastReportedReadyChunks.Add(RequestID, Progress.ReadyChunks);
+
+			OnTerrainAreaProgressUpdated.Broadcast(RequestID, Progress);
+		}
+
+		if (Progress.bIsReady && ReadinessRequests.Contains(RequestID))
+		{
+			ReadinessRequests.Remove(RequestID);
+			LastReportedReadyChunks.Remove(RequestID);
+
+			OnTerrainAreaReady.Broadcast(RequestID, Progress);
+		}
+	}
+}
+
+bool ATerrainManager::CancelAreaReadinessRequest(const FGuid& RequestID)
+{
+	LastReportedReadyChunks.Remove(RequestID);
+
+	return ReadinessRequests.Remove(RequestID) > 0;
 }
 
 void ATerrainManager::UpdateChunkVisibility()

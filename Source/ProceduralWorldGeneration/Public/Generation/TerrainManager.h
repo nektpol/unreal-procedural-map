@@ -6,10 +6,17 @@
 #include "GameFramework/Actor.h"
 #include "Generation/ChunkGenerationParameters.h"
 #include "Terrain/ChunkLODSettings.h"
+#include "Terrain/TerrainReadinessType.h"
+#include "Terrain/TerrainReadinessProgress.h"
+#include "Terrain/TerrainReadinessRequest.h"
 #include "TerrainGenerationScheduler.h"
 #include "TerrainManager.generated.h"
 
 class ATerrainChunk;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaReady, FGuid, RequestID, FTerrainReadinessProgress, Progress);
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaProgressUpdated, FGuid, RequestID, FTerrainReadinessProgress, Progress);
 
 UCLASS()
 class PROCEDURALWORLDGENERATION_API ATerrainManager : public AActor
@@ -28,6 +35,42 @@ public:
 	
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "Terrain")
 	void ClearTerrainChunks();
+	
+	UFUNCTION(BlueprintPure, Category = "Terrain|Coordinates")
+	FIntPoint GetChunkCoordinate(const FVector& WorldLocation) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain|Coordinates")
+	FVector GetChunkWorldLocation(const FIntPoint& ChunkCoord) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain")
+	ATerrainChunk* GetChunkAtCoordinate(const FIntPoint& ChunkCoord) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain")
+	ATerrainChunk* GetChunkAtLocation(const FVector& WorldLocation) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain|Readiness")
+	bool IsChunkReady(const FIntPoint& ChunkCoord, ETerrainReadinessType ReadinessType) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain|Readiness")
+	bool IsLocationReady(const FVector& WorldLocation, ETerrainReadinessType ReadinessType) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain|Readiness")
+	bool IsAreaReady(const FVector& WorldLocation, float Radius, ETerrainReadinessType ReadinessType) const;
+	
+	UFUNCTION(BlueprintPure, Category = "Terrain|Readiness")
+	FTerrainReadinessProgress GetAreaReadinessProgress(const FVector& WorldLocation, float Radius, ETerrainReadinessType ReadinessType) const;
+	
+	UPROPERTY(BlueprintAssignable, Category = "Terrain|Readiness")
+	FOnTerrainAreaReady OnTerrainAreaReady;
+
+	UPROPERTY(BlueprintAssignable, Category = "Terrain|Readiness")
+	FOnTerrainAreaProgressUpdated OnTerrainAreaProgressUpdated;
+
+	UFUNCTION(BlueprintCallable, Category = "Terrain|Readiness")
+	FGuid RequestAreaReadiness(const FVector& WorldLocation, float Radius, ETerrainReadinessType ReadinessType);
+
+	UFUNCTION(BlueprintCallable, Category = "Terrain|Readiness")
+	bool CancelAreaReadinessRequest(const FGuid& RequestID);
 	
 protected:
 	virtual void BeginPlay() override;
@@ -76,6 +119,15 @@ private:
 	
 	UPROPERTY(Transient, DuplicateTransient)
 	TArray<TObjectPtr<ATerrainChunk>> ChunkPool;
+	
+	UPROPERTY(Transient)
+	TMap<FGuid, FTerrainReadinessRequest> ReadinessRequests;
+
+	TMap<FGuid, int32> LastReportedReadyChunks;
+
+	bool bProcessingReadinessRequests = false;
+
+	void UpdateReadinessRequests();
 	
 	void UpdateTerrain();
 	void GenerateMissingChunks();

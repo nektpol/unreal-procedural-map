@@ -274,6 +274,52 @@ void ATerrainChunk::SetLOD(int32 NewLOD)
 	RequestMeshData();
 }
 
+bool ATerrainChunk::IsNoiseReady() const
+{
+	return NoiseMap.IsValid();
+}
+
+bool ATerrainChunk::IsVisualReady() const
+{
+	if (!IsValid(TerrainMesh))
+	{
+		return false;
+	}
+
+	return IsNoiseReady() && TerrainMesh->GetNumSections() > 0;
+}
+
+bool ATerrainChunk::IsCollisionReady() const
+{
+	if (!IsValid(CollisionMesh))
+	{
+		return false;
+	}
+
+	return bCollisionMeshGenerated && CollisionMesh->GetCollisionEnabled() == ECollisionEnabled::QueryAndPhysics;
+}
+
+bool ATerrainChunk::IsReady(ETerrainReadinessType ReadinessType) const
+{
+	switch (ReadinessType)
+	{
+	case ETerrainReadinessType::Noise:
+		return IsNoiseReady();
+
+	case ETerrainReadinessType::Visual:
+		return IsVisualReady();
+
+	case ETerrainReadinessType::Collision:
+		return IsCollisionReady();
+
+	case ETerrainReadinessType::Full:
+		return IsNoiseReady() && IsVisualReady() && IsCollisionReady();
+
+	default:
+		return false;
+	}
+}
+
 void ATerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	InvalidateGenerationRequests();

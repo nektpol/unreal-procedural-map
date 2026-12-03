@@ -8,6 +8,7 @@
 #include "Terrain/TerrainMeshData.h"
 #include "GameFramework/Actor.h"
 #include "TerrainGenerationScheduler.h"
+#include "Terrain/TerrainReadinessType.h"
 #include "TerrainChunk.generated.h"
 
 class UProceduralMeshComponent;
@@ -40,6 +41,11 @@ public:
 	int32 GetCurrentLOD() const { return CurrentLOD; }
 	int32 GetDesiredLOD() const { return DesiredLOD; }
 	int32 GetRequestedLOD() const { return RequestedLOD; }
+	
+	bool IsNoiseReady() const;
+	bool IsVisualReady() const;
+	bool IsCollisionReady() const;
+	bool IsReady(ETerrainReadinessType ReadinessType) const;
 	
 	void SetGenerationScheduler(const TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe>& InScheduler)
 	{
