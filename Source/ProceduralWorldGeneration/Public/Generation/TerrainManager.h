@@ -7,7 +7,7 @@
 #include "Generation/ChunkGenerationParameters.h"
 #include "Terrain/ChunkLODSettings.h"
 #include "Terrain/TerrainReadinessType.h"
-#include "Terrain/TerrainReadinessProgress.h"
+#include "ProceduralWorldGeneration/Public/Terrain/TerrainReadinessProgress.h"
 #include "Terrain/TerrainReadinessRequest.h"
 #include "TerrainGenerationScheduler.h"
 #include "TerrainManager.generated.h"

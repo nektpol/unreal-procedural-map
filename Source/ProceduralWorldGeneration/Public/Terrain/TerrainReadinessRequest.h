@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "TerrainReadinessType.h"
+#include "../../Public/Terrain/TerrainReadinessType.h"
 #include "TerrainReadinessRequest.generated.h"
 
 USTRUCT(BlueprintType)
