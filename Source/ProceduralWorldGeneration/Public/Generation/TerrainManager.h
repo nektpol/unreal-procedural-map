@@ -10,6 +10,7 @@
 #include "Terrain/TerrainReadinessProgress.h"
 #include "Terrain/TerrainReadinessRequest.h"
 #include "Terrain/TerrainStreamingSource.h"
+#include "Terrain/TerrainSurfaceData.h"
 #include "ChunkStreamingRequirements.h"
 #include "Terrain/TerrainStreamingPriority.h"
 #include "TerrainGenerationScheduler.h"
@@ -83,7 +84,31 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Terrain|Streaming")
 	bool UnregisterStreamingSource(const FGuid& SourceID);
+	
+	UFUNCTION(BlueprintPure, Category = "Terrain|Data Access")
+	bool TryGetNoiseValueAtLocation(const FVector2D& WorldLocation, float& OutNoiseValue) const;
+	
+	UFUNCTION(BlueprintPure, Category = "Terrain|Data Access")
+	bool TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation, float& OutHeight) const;
+	
+	UFUNCTION(BlueprintPure, Category = "Terrain|Data Access")
+	bool TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation, FVector& OutNormal) const;
 
+	UFUNCTION(BlueprintPure, Category = "Terrain|Data Access")
+	bool TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocation, float& OutSlopeDegrees) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain|Data Access")
+	bool TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
+
+	UFUNCTION(BlueprintPure, Category = "Terrain|Data Access")
+	bool TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const;
+	
+	UFUNCTION(BlueprintCallable, Category = "Terrain|Data Access|Procedural")
+	bool TryEvaluateProceduralSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Terrain|Data Access")
+	bool TryGetOrEvaluateTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
+	
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -192,4 +217,6 @@ private:
 	bool bStreamingRequirementsDirty = true;
 
 	void InvalidateStreamingRequirements();
+	
+	FChunkGenerationParameters GetChunkGenerationParameters(const FIntPoint& ChunkCoord) const;
 };

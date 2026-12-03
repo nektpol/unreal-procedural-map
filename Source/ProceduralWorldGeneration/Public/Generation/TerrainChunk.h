@@ -9,6 +9,8 @@
 #include "GameFramework/Actor.h"
 #include "TerrainGenerationScheduler.h"
 #include "Terrain/TerrainReadinessType.h"
+#include "Terrain/TerrainSurfaceData.h"
+#include "Terrain/TerrainType.h"
 #include "TerrainChunk.generated.h"
 
 class UProceduralMeshComponent;
@@ -46,6 +48,15 @@ public:
 	bool IsVisualReady() const;
 	bool IsCollisionReady() const;
 	bool IsReady(ETerrainReadinessType ReadinessType) const;
+	
+	bool TryWorldToSampleCoordinate(const FVector2D& WorldLocation, FVector2D& OutSampleCoordinate) const;
+	bool TrySampleToWorldCoordinate(const FVector2D& SampleCoordinate, FVector2D& OutWorldLocation) const;
+	bool TryGetNoiseValueAtLocation(const FVector2D& WorldLocation, float& OutNoiseValue) const;
+	bool TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation, float& OutHeight) const;
+	bool TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation, FVector& OutNormal) const;
+	bool TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocation, float& OutSlopeDegrees) const;
+	bool TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
+	bool TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const;
 	
 	void SetGenerationScheduler(const TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe>& InScheduler)
 	{

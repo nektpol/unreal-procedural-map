@@ -2,9 +2,11 @@
 
 #include "NoiseMap/NoiseMap.h"
 
+#include "Terrain/TerrainTypeEvaluator.h"
 #include "LogCategories.h"
 #include "Engine/Texture2D.h"
 #include "Math/RandomStream.h"
+#include "NoiseMap/TerrainNoiseSampler.h"
 
 FNoiseMap::FNoiseMap(const int32 InWidth, const int32 InHeight, FNoiseMapGenerationParameters InGenerationParameters)
 {
@@ -72,61 +74,44 @@ FColor FNoiseMap::GetColor(const int32 X, const int32 Y) const
 	return Colors[GetIndex(X, Y)];
 }
 
-FNoiseMap FNoiseMap::GenerateNoiseMap(const int32 MapWidth, const int32 MapHeight, const FNoiseMapGenerationParameters& InGenerationParameters, 
-	const ENoiseNormalizeMode InNormalizeMode)
+FNoiseMap FNoiseMap::GenerateNoiseMap(int32 MapWidth, int32 MapHeight, const FNoiseMapGenerationParameters& InGenerationParameters, ENoiseNormalizeMode InNormalizeMode)
 {
 	FNoiseMap NoiseMap(MapWidth, MapHeight, InGenerationParameters);
-        
+
 	if (!NoiseMap.IsValid())
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("FNoiseMap::GenerateNoiseMap - Failed to generate noise map: Invalid dimensions or parameters"));
 		return FNoiseMap();
 	}
 
-	const FRandomStream RandomStream(NoiseMap.GenerationParameters.Seed);
-	const FNoiseMapGenerationParameters& Params = NoiseMap.GenerationParameters;
+	const FTerrainNoiseSampler Sampler(NoiseMap.GenerationParameters);
 
-	TArray<FVector2D> OctaveOffsets;
-	OctaveOffsets.SetNum(Params.Octaves);
-
-	for (int32 Index = 0; Index < Params.Octaves; Index++)
+	if (!Sampler.IsValid())
 	{
-		const double  OffsetX = RandomStream.RandRange(-100000, 99999) + Params.Offset.X;
-		const double OffsetY = RandomStream.RandRange(-100000, 99999) + Params.Offset.Y;
-
-		OctaveOffsets[Index] = FVector2D(OffsetX, OffsetY);
+		return FNoiseMap();
 	}
 
-	const double  InvScale = 1.0f / Params.Scale;
+	const bool bGlobalNormalization = InNormalizeMode == ENoiseNormalizeMode::Global;
 
-	const float HalfWidth = MapWidth * 0.5f;
-	const float HalfHeight = MapHeight * 0.5f;
-	
 	for (int32 Y = -Padding; Y < MapHeight + Padding; Y++)
 	{
 		for (int32 X = -Padding; X < MapWidth + Padding; X++)
 		{
-			float Amplitude = 1.0f;
-			float Frequency = 1.0f;
-			float NoiseHeight = 0.0f;
-                
-			for (int32 Octave = 0; Octave < Params.Octaves; Octave++)
-			{
-				const double SampleX = (X - HalfWidth + OctaveOffsets[Octave].X) * InvScale * Frequency ;
-				const double SampleY = (Y - HalfHeight + OctaveOffsets[Octave].Y) * InvScale * Frequency;
+			const float NoiseValue = bGlobalNormalization
+				? Sampler.SampleNormalized(X, Y, MapWidth, MapHeight)
+				: Sampler.SampleRaw(X, Y, MapWidth, MapHeight);
 
-				const double PerlinValue = FMath::PerlinNoise2D(FVector2D(SampleX, SampleY));
-
-				NoiseHeight += PerlinValue * Amplitude;
-
-				Amplitude *= Params.Persistence;
-				Frequency *= Params.Lacunarity;
-			}
-
-			NoiseMap.SetValue(X, Y, NoiseHeight);
+			NoiseMap.SetValue(X, Y, NoiseValue);
 		}
 	}
-	NoiseMap.Normalize(InNormalizeMode);
+
+	if (bGlobalNormalization)
+	{
+		NoiseMap.GenerateColors();
+	}
+	else
+	{
+		NoiseMap.Normalize(InNormalizeMode);
+	}
 
 	return NoiseMap;
 }
@@ -167,6 +152,52 @@ UTexture2D* FNoiseMap::GenerateNoiseTexture(const int32 MapWidth, const int32 Ma
 	return NoiseMap.GenerateTexture();
 }
 
+FNoiseMap FNoiseMap::GenerateSamplingWindow(int32 MapWidth, int32 MapHeight, const FIntPoint& StartSample, const FNoiseMapGenerationParameters& InGenerationParameters)
+{
+	if (MapWidth < 2 || MapHeight < 2)
+	{
+		return FNoiseMap();
+	}
+
+	if (StartSample.X < 0 || StartSample.Y < 0 || StartSample.X >= MapWidth - 1 || StartSample.Y >= MapHeight - 1)
+	{
+		return FNoiseMap();
+	}
+
+	constexpr int32 WindowSize = 2;
+
+	FNoiseMap NoiseMap(WindowSize, WindowSize, InGenerationParameters);
+
+	if (!NoiseMap.IsValid())
+	{
+		return FNoiseMap();
+	}
+
+	const FTerrainNoiseSampler Sampler(NoiseMap.GenerationParameters);
+
+	if (!Sampler.IsValid())
+	{
+		return FNoiseMap();
+	}
+
+	for (int32 Y = -Padding; Y < WindowSize + Padding; Y++)
+	{
+		for (int32 X = -Padding; X < WindowSize + Padding; X++)
+		{
+			const int32 SourceX = StartSample.X + X;
+			const int32 SourceY = StartSample.Y + Y;
+
+			const float NoiseValue = Sampler.SampleNormalized(SourceX, SourceY, MapWidth, MapHeight);
+
+			NoiseMap.SetValue(X, Y, NoiseValue);
+		}
+	}
+
+	NoiseMap.GenerateColors();
+
+	return NoiseMap;
+}
+
 void FNoiseMap::GenerateColors()
 {
 	Colors.SetNumUninitialized(Width * Height);
@@ -182,35 +213,32 @@ void FNoiseMap::GenerateColors()
 
 void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes)
 {
-	if (!IsValid() || TerrainTypes.IsEmpty())
+	if (!IsValid())
 	{
 		return;
 	}
 
 	TArray<FTerrainType> SortedTerrainTypes = TerrainTypes;
 
-	SortedTerrainTypes.StableSort([](const FTerrainType& A, const FTerrainType& B)
+	FTerrainTypeEvaluator::SortTerrainTypes(SortedTerrainTypes);
+
+	if (SortedTerrainTypes.IsEmpty())
 	{
-		return A.HeightThreshold < B.HeightThreshold;
-	});
+		GenerateColors();
+		return;
+	}
 
 	for (int32 Y = 0; Y < Height; Y++)
 	{
 		for (int32 X = 0; X < Width; X++)
 		{
-			const int32 Index = GetIndex(X, Y);
-			const float TerrainHeight = Value(X, Y);
+			const float NoiseValue = Value(X, Y);
 
-			Colors[Index] = SortedTerrainTypes.Last().Color;
+			const int32 TerrainTypeIndex = FTerrainTypeEvaluator::FindTerrainTypeIndex(NoiseValue, SortedTerrainTypes);
 
-			for (const FTerrainType& TerrainType : SortedTerrainTypes)
-			{
-				if (TerrainHeight <= TerrainType.HeightThreshold)
-				{
-					Colors[Index] = TerrainType.Color;
-					break;
-				}
-			}
+			Colors[GetIndex(X, Y)] = SortedTerrainTypes.IsValidIndex(TerrainTypeIndex)
+				? SortedTerrainTypes[TerrainTypeIndex].Color
+				: FColor::Black;
 		}
 	}
 }
@@ -334,3 +362,48 @@ int32 FNoiseMap::GetPaddedIndex(const int32 X, const int32 Y) const
 	return (Y + Padding) * GetPaddedWidth() + X + Padding;
 }
 
+bool FNoiseMap::IsValidSampleCoordinate(double X, double Y) const
+{
+	if (!FMath::IsFinite(X) || !FMath::IsFinite(Y))
+	{
+		return false;
+	}
+
+	return Width > 0
+		&& Height > 0
+		&& X >= -Padding
+		&& Y >= -Padding
+		&& X <= Width + Padding - 1
+		&& Y <= Height + Padding - 1;
+}
+
+bool FNoiseMap::TrySampleValue(double X, double Y, float& OutValue) const
+{
+	OutValue = 0.f;
+
+	if (!IsValid() || !IsValidSampleCoordinate(X, Y))
+	{
+		return false;
+	}
+
+	const int32 X0 = FMath::FloorToInt(X);
+	const int32 Y0 = FMath::FloorToInt(Y);
+
+	const int32 X1 = FMath::Min(X0 + 1, Width + Padding - 1);
+	const int32 Y1 = FMath::Min(Y0 + 1, Height + Padding - 1);
+
+	const float AlphaX = static_cast<float>(X - X0);
+	const float AlphaY = static_cast<float>(Y - Y0);
+
+	const float V00 = Value(X0, Y0);
+	const float V10 = Value(X1, Y0);
+	const float V01 = Value(X0, Y1);
+	const float V11 = Value(X1, Y1);
+
+	const float Top = FMath::Lerp(V00, V10, AlphaX);
+	const float Bottom = FMath::Lerp(V01, V11, AlphaX);
+
+	OutValue = FMath::Lerp(Top, Bottom, AlphaY);
+
+	return true;
+}

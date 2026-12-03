@@ -7,7 +7,10 @@
 #include "ProceduralMeshComponent.h"
 #include "NoiseMap/NoiseMapFunctionLibrary.h"
 #include "Generation/TerrainGenerationTask.h"
+#include "Terrain/TerrainHeightEvaluator.h"
 #include "Terrain/TerrainPalette.h"
+#include "Terrain/TerrainCoordinateUtility.h"
+#include "Terrain/TerrainTypeEvaluator.h"
 
 
 ATerrainChunk::ATerrainChunk()
@@ -350,6 +353,83 @@ bool ATerrainChunk::IsReady(ETerrainReadinessType ReadinessType) const
 	}
 }
 
+bool ATerrainChunk::TryWorldToSampleCoordinate(const FVector2D& WorldLocation, FVector2D& OutSampleCoordinate) const
+{
+	const FVector2D ChunkCenter(GetActorLocation().X, GetActorLocation().Y);
+
+	return FTerrainCoordinateUtility::TryWorldToSampleCoordinate(
+		WorldLocation,
+		ChunkCenter,
+		GenerationParameters.GetScaledCellSize(),
+		GenerationParameters.MapChunkSize,
+		OutSampleCoordinate);
+}
+
+bool ATerrainChunk::TrySampleToWorldCoordinate(const FVector2D& SampleCoordinate, FVector2D& OutWorldLocation) const
+{
+	const FVector2D ChunkCenter(GetActorLocation().X, GetActorLocation().Y);
+
+	return FTerrainCoordinateUtility::TrySampleToWorldCoordinate(
+		SampleCoordinate,
+		ChunkCenter,
+		GenerationParameters.GetScaledCellSize(),
+		GenerationParameters.MapChunkSize,
+		OutWorldLocation);
+}
+
+bool ATerrainChunk::TryGetNoiseValueAtLocation(const FVector2D& WorldLocation, float& OutNoiseValue) const
+{
+	OutNoiseValue = 0.f;
+
+	if (!IsNoiseReady())
+	{
+		return false;
+	}
+
+	FVector2D SampleCoordinate;
+
+	if (!TryWorldToSampleCoordinate(WorldLocation, SampleCoordinate))
+	{
+		return false;
+	}
+
+	return NoiseMap.TrySampleValue(SampleCoordinate.X, SampleCoordinate.Y, OutNoiseValue);
+}
+
+bool ATerrainChunk::TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation, float& OutHeight) const
+{
+	OutHeight = 0.f;
+
+	if (!IsNoiseReady())
+	{
+		return false;
+	}
+
+	FVector2D SampleCoordinate;
+
+	if (!TryWorldToSampleCoordinate(WorldLocation, SampleCoordinate))
+	{
+		return false;
+	}
+
+	float LocalHeight = 0.f;
+
+	if (!FTerrainHeightEvaluator::TrySampleHeight(
+		NoiseMap,
+		SampleCoordinate.X,
+		SampleCoordinate.Y,
+		GenerationParameters.GetScaledHeightMultiplier(),
+		GenerationParameters.HeightCurve,
+		LocalHeight))
+	{
+		return false;
+	}
+
+	OutHeight = LocalHeight + GetActorLocation().Z;
+
+	return true;
+}
+
 void ATerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	InvalidateGenerationRequests();
@@ -674,4 +754,153 @@ void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Ty
 			ApplyResult(*TargetChunk);
 		},
 		MoveTemp(Completion));
+}
+
+bool ATerrainChunk::TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation, FVector& OutNormal) const
+{
+	OutNormal = FVector::UpVector;
+
+	if (!IsNoiseReady())
+	{
+		return false;
+	}
+
+	FVector2D SampleCoordinate;
+
+	if (!TryWorldToSampleCoordinate(WorldLocation, SampleCoordinate))
+	{
+		return false;
+	}
+
+	return FTerrainHeightEvaluator::TrySampleNormal(
+		NoiseMap,
+		SampleCoordinate.X,
+		SampleCoordinate.Y,
+		GenerationParameters.GetScaledCellSize(),
+		GenerationParameters.GetScaledHeightMultiplier(),
+		GenerationParameters.HeightCurve,
+		OutNormal);
+}
+
+bool ATerrainChunk::TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocation, float& OutSlopeDegrees) const
+{
+	OutSlopeDegrees = 0.f;
+
+	FVector Normal;
+
+	if (!TryGetTerrainNormalAtLocation(WorldLocation, Normal))
+	{
+		return false;
+	}
+
+	OutSlopeDegrees = FTerrainHeightEvaluator::CalculateSlopeDegrees(Normal);
+
+	return true;
+}
+
+bool ATerrainChunk::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
+{
+	OutSurfaceData = FTerrainSurfaceData();
+
+	if (!IsNoiseReady())
+	{
+		return false;
+	}
+
+	FVector2D SampleCoordinate;
+
+	if (!TryWorldToSampleCoordinate(WorldLocation, SampleCoordinate))
+	{
+		return false;
+	}
+
+	const float CellSize = GenerationParameters.GetScaledCellSize();
+	const float HeightMultiplier = GenerationParameters.GetScaledHeightMultiplier();
+
+	const FRichCurve& HeightCurve = GenerationParameters.HeightCurve;
+
+	float NoiseValue = 0.f;
+	float LocalHeight = 0.f;
+
+	FVector Normal = FVector::UpVector;
+
+	if (!NoiseMap.TrySampleValue(SampleCoordinate.X, SampleCoordinate.Y, NoiseValue))
+	{
+		return false;
+	}
+
+	if (!FTerrainHeightEvaluator::TrySampleHeight(
+		NoiseMap,
+		SampleCoordinate.X,
+		SampleCoordinate.Y,
+		HeightMultiplier,
+		HeightCurve,
+		LocalHeight))
+	{
+		return false;
+	}
+
+	if (!FTerrainHeightEvaluator::TrySampleNormal(
+		NoiseMap,
+		SampleCoordinate.X,
+		SampleCoordinate.Y,
+		CellSize,
+		HeightMultiplier,
+		HeightCurve,
+		Normal))
+	{
+		return false;
+	}
+
+	const double WorldHeight = LocalHeight + GetActorLocation().Z;
+
+	if (!FMath::IsFinite(WorldHeight) || FMath::Abs(WorldHeight) > TNumericLimits<float>::Max())
+	{
+		return false;
+	}
+
+	OutSurfaceData.ChunkCoordinate = ChunkCoordinate;
+	OutSurfaceData.SampleCoordinate = SampleCoordinate;
+
+	OutSurfaceData.NoiseValue = NoiseValue;
+	OutSurfaceData.Height = static_cast<float>(WorldHeight);
+
+	OutSurfaceData.WorldLocation = FVector(WorldLocation.X, WorldLocation.Y, WorldHeight);
+
+	OutSurfaceData.Normal = Normal;
+
+	OutSurfaceData.SlopeDegrees = FTerrainHeightEvaluator::CalculateSlopeDegrees(Normal);
+	OutSurfaceData.SlopePercentage = FTerrainHeightEvaluator::CalculateSlopePercentage(Normal);
+
+	if (IsValid(GenerationParameters.TerrainPalette))
+	{
+		OutSurfaceData.bHasTerrainType = FTerrainTypeEvaluator::TryEvaluateTerrainType(
+			NoiseValue,
+			GenerationParameters.TerrainPalette->TerrainTypes,
+			OutSurfaceData.TerrainType);
+	}
+
+	return true;
+}
+
+bool ATerrainChunk::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const
+{
+	OutTerrainType = FTerrainType();
+
+	if (!IsValid(GenerationParameters.TerrainPalette))
+	{
+		return false;
+	}
+
+	float NoiseValue = 0.f;
+
+	if (!TryGetNoiseValueAtLocation(WorldLocation, NoiseValue))
+	{
+		return false;
+	}
+
+	return FTerrainTypeEvaluator::TryEvaluateTerrainType(
+		NoiseValue,
+		GenerationParameters.TerrainPalette->TerrainTypes,
+		OutTerrainType);
 }

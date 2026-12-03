@@ -67,7 +67,6 @@ private:
 	void ConnectEdges(const TArray<int32>& OuterEdge, const TArray<int32>& InnerEdge);
 	
 	void AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC);
-	float GetCurveValue(const float Input) const;
 	int32 GetMeshSimplificationIncrement() const;
 	
 	float GetTerrainHeight(const FNoiseMap& NoiseMap, int32 X, int32 Y, float HeightMultiplier) const;

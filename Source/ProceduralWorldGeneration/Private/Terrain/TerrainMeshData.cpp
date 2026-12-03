@@ -4,6 +4,7 @@
 
 #include "LogCategories.h"
 #include "Curves/CurveFloat.h"
+#include "Terrain/TerrainHeightEvaluator.h"
 #include "NoiseMap/NoiseMap.h"
 
 FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier, 
@@ -194,11 +195,6 @@ void FTerrainMeshData::AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC)
 	Triangles.Add(IndexC);
 }
 
-float FTerrainMeshData::GetCurveValue(const float Input) const
-{
-	return HeightCurve.Eval(Input, 1.0f);
-}
-
 int32 FTerrainMeshData::GetMeshSimplificationIncrement() const
 {
 	return LevelOfDetail == 0 ? 1 : LevelOfDetail * 2;
@@ -260,24 +256,22 @@ void FTerrainMeshData::ConnectEdges(const TArray<int32>& OuterEdge, const TArray
 
 float FTerrainMeshData::GetTerrainHeight(const FNoiseMap& NoiseMap, int32 X, int32 Y, float HeightMultiplier) const
 {
-	const float NoiseValue = NoiseMap.Value(X, Y);
-
-	return NoiseValue * HeightMultiplier * GetCurveValue(NoiseValue);
+	return FTerrainHeightEvaluator::EvaluateSampleHeight(NoiseMap, X, Y, HeightMultiplier, HeightCurve);
 }
 
 void FTerrainMeshData::CalculateTangentSpace(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier, FVector& OutNormal, FProcMeshTangent& OutTangent) const
 {
-	const float Left = GetTerrainHeight(NoiseMap, X - 1, Y, HeightMultiplier);
-	const float Right = GetTerrainHeight(NoiseMap, X + 1, Y, HeightMultiplier);
-	const float Up = GetTerrainHeight(NoiseMap, X, Y - 1, HeightMultiplier);
-	const float Down = GetTerrainHeight(NoiseMap, X, Y + 1, HeightMultiplier);
+	OutNormal = FTerrainHeightEvaluator::EvaluateSampleNormal(
+		NoiseMap,
+		X,
+		Y,
+		CellSize,
+		HeightMultiplier,
+		HeightCurve);
 
-	const double SlopeX = (Right - Left) / (2.0 * CellSize);
-	const double SlopeY = (Up - Down) / (2.0 * CellSize);
+	FVector TangentX(OutNormal.Z, 0.0, -OutNormal.X);
 
-	OutNormal = FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
-
-	const FVector TangentX = FVector(1.0, 0.0, SlopeX).GetSafeNormal();
+	TangentX.Normalize();
 
 	OutTangent = FProcMeshTangent(TangentX, true);
 }

@@ -6,6 +6,11 @@
 #include "EngineUtils.h"
 #include "LogCategories.h"
 #include "Curves/CurveFloat.h"
+#include "Terrain/TerrainCoordinateUtility.h"
+#include "Terrain/TerrainHeightEvaluator.h"
+#include "Terrain/TerrainTypeEvaluator.h"
+#include "Terrain/TerrainPalette.h"
+#include "NoiseMap/NoiseMap.h"
 #include "Generation/TerrainChunk.h"
 
 
@@ -549,11 +554,7 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 	const FVector ChunkLocation = GetChunkWorldLocation(ChunkCoord);
 	const FTransform ChunkTransform(FRotator::ZeroRotator, ChunkLocation);
 
-	FChunkGenerationParameters ChunkParams = ChunkGenerationParameters;
-
-	const double SampleSize = ChunkParams.MapChunkSize - 1;
-
-	ChunkParams.NoiseGenerationParameters.Offset += FVector2D(ChunkCoord.X * SampleSize, -ChunkCoord.Y * SampleSize);
+	const FChunkGenerationParameters ChunkParams = GetChunkGenerationParameters(ChunkCoord);
 
 	ATerrainChunk* Chunk = nullptr;
 
@@ -691,6 +692,261 @@ bool ATerrainManager::UnregisterStreamingSource(const FGuid& SourceID)
 	InvalidateStreamingRequirements();
 
 	return true;
+}
+
+bool ATerrainManager::TryGetNoiseValueAtLocation(const FVector2D& WorldLocation, float& OutNoiseValue) const
+{
+	OutNoiseValue = 0.f;
+
+	if (WorldLocation.ContainsNaN())
+	{
+		return false;
+	}
+
+	const ATerrainChunk* Chunk = GetChunkAtLocation(FVector(WorldLocation.X, WorldLocation.Y, 0.0));
+
+	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	return Chunk->TryGetNoiseValueAtLocation(WorldLocation, OutNoiseValue);
+}
+
+bool ATerrainManager::TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation, float& OutHeight) const
+{
+	OutHeight = 0.f;
+
+	if (WorldLocation.ContainsNaN())
+	{
+		return false;
+	}
+
+	const ATerrainChunk* Chunk = GetChunkAtLocation(FVector(WorldLocation.X, WorldLocation.Y, 0.0));
+
+	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	return Chunk->TryGetTerrainHeightAtLocation(WorldLocation, OutHeight);
+}
+
+bool ATerrainManager::TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation, FVector& OutNormal) const
+{
+	OutNormal = FVector::UpVector;
+
+	if (WorldLocation.ContainsNaN())
+	{
+		return false;
+	}
+
+	const ATerrainChunk* Chunk = GetChunkAtLocation(FVector(WorldLocation.X, WorldLocation.Y, 0.0));
+
+	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	return Chunk->TryGetTerrainNormalAtLocation(WorldLocation, OutNormal);
+}
+
+bool ATerrainManager::TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocation, float& OutSlopeDegrees) const
+{
+	OutSlopeDegrees = 0.f;
+
+	if (WorldLocation.ContainsNaN())
+	{
+		return false;
+	}
+
+	const ATerrainChunk* Chunk = GetChunkAtLocation(FVector(WorldLocation.X, WorldLocation.Y, 0.0));
+
+	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	return Chunk->TryGetTerrainSlopeAtLocation(WorldLocation, OutSlopeDegrees);
+}
+
+bool ATerrainManager::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
+{
+	OutSurfaceData = FTerrainSurfaceData();
+
+	if (WorldLocation.ContainsNaN())
+	{
+		return false;
+	}
+
+	const ATerrainChunk* Chunk = GetChunkAtLocation(FVector(WorldLocation.X, WorldLocation.Y, 0.0));
+
+	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	return Chunk->TryGetTerrainSurfaceData(WorldLocation, OutSurfaceData);
+}
+
+bool ATerrainManager::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const
+{
+	OutTerrainType = FTerrainType();
+
+	if (WorldLocation.ContainsNaN())
+	{
+		return false;
+	}
+
+	const ATerrainChunk* Chunk = GetChunkAtLocation(FVector(WorldLocation.X, WorldLocation.Y, 0.0));
+
+	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	return Chunk->TryGetTerrainTypeAtLocation(WorldLocation, OutTerrainType);
+}
+
+bool ATerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
+{
+	OutSurfaceData = FTerrainSurfaceData();
+
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	if (WorldLocation.ContainsNaN()
+		|| !FMath::IsFinite(ChunkWorldSize)
+		|| ChunkWorldSize <= 0.0
+		|| ChunkGenerationParameters.MapChunkSize < 2)
+	{
+		return false;
+	}
+
+	const double ChunkX = WorldLocation.X / ChunkWorldSize;
+	const double ChunkY = WorldLocation.Y / ChunkWorldSize;
+
+	if (FMath::Abs(ChunkX) > MAX_int32 - 1.0 || FMath::Abs(ChunkY) > MAX_int32 - 1.0)
+	{
+		return false;
+	}
+
+	const FIntPoint ChunkCoord = GetChunkCoordinate(FVector(WorldLocation.X, WorldLocation.Y, 0.0));
+
+	const FVector ChunkLocation = GetChunkWorldLocation(ChunkCoord);
+	const FVector2D ChunkCenter(ChunkLocation.X, ChunkLocation.Y);
+
+	const FChunkGenerationParameters ChunkParams = GetChunkGenerationParameters(ChunkCoord);
+
+	const int32 MapSize = ChunkParams.MapChunkSize;
+
+	const float CellSize = ChunkParams.GetScaledCellSize();
+	const float HeightMultiplier = ChunkParams.GetScaledHeightMultiplier();
+
+	FVector2D SampleCoordinate;
+
+	if (!FTerrainCoordinateUtility::TryWorldToSampleCoordinate(
+		WorldLocation,
+		ChunkCenter,
+		CellSize,
+		MapSize,
+		SampleCoordinate))
+	{
+		return false;
+	}
+
+	const FIntPoint StartSample(
+		FMath::Clamp(FMath::FloorToInt(SampleCoordinate.X), 0, MapSize - 2),
+		FMath::Clamp(FMath::FloorToInt(SampleCoordinate.Y), 0, MapSize - 2));
+
+	const FVector2D WindowCoordinate(
+		SampleCoordinate.X - StartSample.X,
+		SampleCoordinate.Y - StartSample.Y);
+
+	const FNoiseMap SamplingWindow = FNoiseMap::GenerateSamplingWindow(
+		MapSize,
+		MapSize,
+		StartSample,
+		ChunkParams.NoiseGenerationParameters);
+
+	if (!SamplingWindow.IsValid())
+	{
+		return false;
+	}
+
+	const FRichCurve& TerrainHeightCurve = ChunkParams.HeightCurve;
+
+	float NoiseValue = 0.f;
+	float LocalHeight = 0.f;
+
+	FVector Normal = FVector::UpVector;
+
+	if (!SamplingWindow.TrySampleValue(WindowCoordinate.X, WindowCoordinate.Y, NoiseValue))
+	{
+		return false;
+	}
+
+	if (!FTerrainHeightEvaluator::TrySampleHeight(
+		SamplingWindow,
+		WindowCoordinate.X,
+		WindowCoordinate.Y,
+		HeightMultiplier,
+		TerrainHeightCurve,
+		LocalHeight))
+	{
+		return false;
+	}
+
+	if (!FTerrainHeightEvaluator::TrySampleNormal(
+		SamplingWindow,
+		WindowCoordinate.X,
+		WindowCoordinate.Y,
+		CellSize,
+		HeightMultiplier,
+		TerrainHeightCurve,
+		Normal))
+	{
+		return false;
+	}
+
+	const double WorldHeight = LocalHeight + ChunkLocation.Z;
+
+	if (!FMath::IsFinite(WorldHeight) || FMath::Abs(WorldHeight) > TNumericLimits<float>::Max())
+	{
+		return false;
+	}
+
+	OutSurfaceData.ChunkCoordinate = ChunkCoord;
+	OutSurfaceData.SampleCoordinate = SampleCoordinate;
+
+	OutSurfaceData.NoiseValue = NoiseValue;
+	OutSurfaceData.Height = static_cast<float>(WorldHeight);
+
+	OutSurfaceData.WorldLocation = FVector(WorldLocation.X, WorldLocation.Y, WorldHeight);
+
+	OutSurfaceData.Normal = Normal;
+
+	OutSurfaceData.SlopeDegrees = FTerrainHeightEvaluator::CalculateSlopeDegrees(Normal);
+	OutSurfaceData.SlopePercentage = FTerrainHeightEvaluator::CalculateSlopePercentage(Normal);
+
+	if (IsValid(ChunkParams.TerrainPalette))
+	{
+		OutSurfaceData.bHasTerrainType = FTerrainTypeEvaluator::TryEvaluateTerrainType(
+			NoiseValue,
+			ChunkParams.TerrainPalette->TerrainTypes,
+			OutSurfaceData.TerrainType);
+	}
+
+	return true;
+}
+
+bool ATerrainManager::TryGetOrEvaluateTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
+{
+	if (TryGetTerrainSurfaceData(WorldLocation, OutSurfaceData))
+	{
+		return true;
+	}
+
+	return TryEvaluateProceduralSurfaceData(WorldLocation, OutSurfaceData);
 }
 
 FTerrainGenerationPriority ATerrainManager::CalculateGenerationPriority(const FIntPoint& ChunkCoord, ETerrainGenerationTaskType TaskType) const
@@ -904,4 +1160,17 @@ void ATerrainManager::CleanupInvalidStreamingSources()
 void ATerrainManager::InvalidateStreamingRequirements()
 {
 	bStreamingRequirementsDirty = true;
+}
+
+FChunkGenerationParameters ATerrainManager::GetChunkGenerationParameters(const FIntPoint& ChunkCoord) const
+{
+	FChunkGenerationParameters ChunkParams = ChunkGenerationParameters;
+
+	const double SampleSize = ChunkParams.MapChunkSize - 1;
+
+	ChunkParams.NoiseGenerationParameters.Offset += FVector2D(
+		ChunkCoord.X * SampleSize,
+		-ChunkCoord.Y * SampleSize);
+
+	return ChunkParams;
 }
