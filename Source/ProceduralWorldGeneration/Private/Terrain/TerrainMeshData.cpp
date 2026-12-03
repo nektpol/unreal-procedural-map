@@ -2,7 +2,6 @@
 
 #include "Terrain/TerrainMeshData.h"
 
-#include "KismetProceduralMeshLibrary.h"
 #include "LogCategories.h"
 #include "Curves/CurveFloat.h"
 #include "NoiseMap/NoiseMap.h"
@@ -66,6 +65,7 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	UVs.Reserve(static_cast<int32>(TotalVertexCount));
 	Triangles.Reserve(static_cast<int32>(TotalTriangleCount * 3));
 	Normals.Reserve(static_cast<int32>(TotalVertexCount));
+	Tangents.Reserve(static_cast<int32>(TotalVertexCount));
 
 	// Generate interior vertices
 	for (int32 Y = Increment; Y < MaxY; Y += Increment)
@@ -183,6 +183,7 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	check(Vertices.Num() == TotalVertexCount);
 	check(UVs.Num() == TotalVertexCount);
 	check(Triangles.Num() == TotalTriangleCount * 3);
+	check(Tangents.Num() == Vertices.Num());
 	check(Normals.Num() == Vertices.Num());
 }
 
@@ -213,8 +214,14 @@ int32 FTerrainMeshData::AddVertex(const FNoiseMap& NoiseMap, int32 X, int32 Y, f
 
 	const float VertexHeight = GetTerrainHeight(NoiseMap, X, Y, HeightMultiplier);
 
+	FVector Normal;
+	FProcMeshTangent Tangent;
+
+	CalculateTangentSpace(NoiseMap, X, Y, CellSize, HeightMultiplier, Normal, Tangent);
+
 	UVs.Add(FVector2D(static_cast<double>(X) / (Width - 1), static_cast<double>(Y) / (Height - 1)));
-	Normals.Add(CalculateNormal(NoiseMap, X, Y, CellSize, HeightMultiplier));
+	Normals.Add(Normal);
+	Tangents.Add(Tangent);
 
 	return Vertices.Add(FVector(TopLeftX + X * CellSize, TopLeftY - Y * CellSize, VertexHeight));
 }
@@ -258,7 +265,7 @@ float FTerrainMeshData::GetTerrainHeight(const FNoiseMap& NoiseMap, int32 X, int
 	return NoiseValue * HeightMultiplier * GetCurveValue(NoiseValue);
 }
 
-FVector FTerrainMeshData::CalculateNormal(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier) const
+void FTerrainMeshData::CalculateTangentSpace(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier, FVector& OutNormal, FProcMeshTangent& OutTangent) const
 {
 	const float Left = GetTerrainHeight(NoiseMap, X - 1, Y, HeightMultiplier);
 	const float Right = GetTerrainHeight(NoiseMap, X + 1, Y, HeightMultiplier);
@@ -268,5 +275,9 @@ FVector FTerrainMeshData::CalculateNormal(const FNoiseMap& NoiseMap, int32 X, in
 	const double SlopeX = (Right - Left) / (2.0 * CellSize);
 	const double SlopeY = (Up - Down) / (2.0 * CellSize);
 
-	return FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
+	OutNormal = FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
+
+	const FVector TangentX = FVector(1.0, 0.0, SlopeX).GetSafeNormal();
+
+	OutTangent = FProcMeshTangent(TangentX, true);
 }

@@ -71,5 +71,6 @@ private:
 	int32 GetMeshSimplificationIncrement() const;
 	
 	float GetTerrainHeight(const FNoiseMap& NoiseMap, int32 X, int32 Y, float HeightMultiplier) const;
-	FVector CalculateNormal(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier) const;
+	void CalculateTangentSpace(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier, 
+		FVector& OutNormal, FProcMeshTangent& OutTangent) const;
 };
