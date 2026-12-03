@@ -17,9 +17,10 @@
 #include "TerrainManager.generated.h"
 
 class ATerrainChunk;
+class UTerrainDebugComponent;
+struct FTerrainDebugSnapshot;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaReady, FGuid, RequestID, FTerrainReadinessProgress, Progress);
-
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaProgressUpdated, FGuid, RequestID, FTerrainReadinessProgress, Progress);
 
 UCLASS()
@@ -109,11 +110,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Terrain|Data Access")
 	bool TryGetOrEvaluateTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
 	
+	void BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) const;
+	
+	UFUNCTION(BlueprintPure, Category = "Terrain|Debug")
+	UTerrainDebugComponent* GetTerrainDebugComponent() const {return TerrainDebugComponent.Get();}
+	
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Terrain|Debug", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UTerrainDebugComponent> TerrainDebugComponent;
+	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|LOD", meta = (AllowPrivateAccess = "true"))
 	TArray<FChunkLODSettings> LODSettings;
 	

@@ -58,20 +58,15 @@ public:
 	bool TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
 	bool TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const;
 	
-	void SetGenerationScheduler(const TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe>& InScheduler)
-	{
-		GenerationScheduler = InScheduler;
-	}
+	void SetGenerationScheduler(const TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe>& InScheduler) {GenerationScheduler = InScheduler;}
 	
-	void SetChunkCoordinate(const FIntPoint& InChunkCoordinate)
-	{
-		ChunkCoordinate = InChunkCoordinate;
-	}
+	void SetChunkCoordinate(const FIntPoint& InChunkCoordinate) {ChunkCoordinate = InChunkCoordinate;}
 
-	FIntPoint GetChunkCoordinate() const
-	{
-		return ChunkCoordinate;
-	}
+	FIntPoint GetChunkCoordinate() const {return ChunkCoordinate;}
+	
+	bool IsNoiseRequested() const {return bNoiseMapRequested;}
+	bool IsCollisionRequested() const {return bCollisionDataRequested;}
+	bool IsCollisionRequired() const {return bCollisionRequired;}
 	
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

@@ -12,6 +12,8 @@
 #include "Terrain/TerrainPalette.h"
 #include "NoiseMap/NoiseMap.h"
 #include "Generation/TerrainChunk.h"
+#include "Debug/TerrainDebugSnapshot.h"
+#include "Debug/TerrainDebugComponent.h"
 
 
 ATerrainManager::ATerrainManager()
@@ -19,6 +21,8 @@ ATerrainManager::ATerrainManager()
 	PrimaryActorTick.bCanEverTick = true;
 
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+
+	TerrainDebugComponent = CreateDefaultSubobject<UTerrainDebugComponent>(TEXT("TerrainDebugComponent"));
 }
 
 void ATerrainManager::BeginPlay()
@@ -1173,4 +1177,107 @@ FChunkGenerationParameters ATerrainManager::GetChunkGenerationParameters(const F
 		-ChunkCoord.Y * SampleSize);
 
 	return ChunkParams;
+}
+
+void ATerrainManager::BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) const
+{
+	check(IsInGameThread());
+
+	OutSnapshot.ViewerLocation = PawnLocation;
+
+	OutSnapshot.ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	OutSnapshot.MaxViewDistance = MaxViewDistance;
+	OutSnapshot.RetentionDistance = FMath::Max(RetentionDistance, MaxViewDistance);
+	OutSnapshot.CollisionDistance = CollisionDistance;
+
+	OutSnapshot.AssignedChunkCount = 0;
+	OutSnapshot.PooledChunkCount = 0;
+
+	OutSnapshot.VisibleChunkCount = 0;
+	OutSnapshot.NoiseReadyChunkCount = 0;
+	OutSnapshot.VisualReadyChunkCount = 0;
+	OutSnapshot.CollisionReadyChunkCount = 0;
+
+	OutSnapshot.StreamingSourceCount = StreamingSources.Num();
+	OutSnapshot.StreamingRequirementCount = StreamingRequirements.Num();
+	OutSnapshot.ReadinessRequestCount = ReadinessRequests.Num();
+
+	OutSnapshot.Chunks.Reset();
+	OutSnapshot.Chunks.Reserve(TerrainMap.Num());
+
+	OutSnapshot.StreamingSources.Reset();
+	OutSnapshot.StreamingSources.Reserve(StreamingSources.Num());
+
+	OutSnapshot.SchedulerData = FTerrainDebugSchedulerData();
+
+	for (const auto& Pair : TerrainMap)
+	{
+		const ATerrainChunk* Chunk = Pair.Value.Get();
+
+		if (!IsValid(Chunk))
+		{
+			continue;
+		}
+
+		FTerrainDebugChunkData& ChunkData = OutSnapshot.Chunks.AddDefaulted_GetRef();
+
+		ChunkData.ChunkCoordinate = Pair.Key;
+		ChunkData.WorldLocation = Chunk->GetActorLocation();
+		ChunkData.Bounds = Chunk->GetChunkBounds();
+
+		ChunkData.CurrentLOD = Chunk->GetCurrentLOD();
+		ChunkData.DesiredLOD = Chunk->GetDesiredLOD();
+		ChunkData.RequestedLOD = Chunk->GetRequestedLOD();
+
+		ChunkData.bVisible = Chunk->IsChunkVisible();
+
+		ChunkData.bNoiseReady = Chunk->IsNoiseReady();
+		ChunkData.bVisualReady = Chunk->IsVisualReady();
+		ChunkData.bCollisionReady = Chunk->IsCollisionReady();
+
+		ChunkData.bNoiseRequested = Chunk->IsNoiseRequested();
+		ChunkData.bCollisionRequested = Chunk->IsCollisionRequested();
+		ChunkData.bCollisionRequired = Chunk->IsCollisionRequired();
+
+		ChunkData.bRequiredByStreamingSource = StreamingRequirements.Contains(Pair.Key);
+
+		++OutSnapshot.AssignedChunkCount;
+
+		OutSnapshot.VisibleChunkCount += ChunkData.bVisible ? 1 : 0;
+		OutSnapshot.NoiseReadyChunkCount += ChunkData.bNoiseReady ? 1 : 0;
+		OutSnapshot.VisualReadyChunkCount += ChunkData.bVisualReady ? 1 : 0;
+		OutSnapshot.CollisionReadyChunkCount += ChunkData.bCollisionReady ? 1 : 0;
+	}
+
+	for (const auto& Chunk : ChunkPool)
+	{
+		if (IsValid(Chunk.Get()))
+		{
+			++OutSnapshot.PooledChunkCount;
+		}
+	}
+
+	for (const auto& Pair : StreamingSources)
+	{
+		FTerrainDebugStreamingSourceData& SourceData = OutSnapshot.StreamingSources.AddDefaulted_GetRef();
+
+		SourceData.SourceID = Pair.Key;
+		SourceData.Source = Pair.Value;
+	}
+
+	if (GenerationScheduler.IsValid())
+	{
+		FTerrainDebugSchedulerData& SchedulerData = OutSnapshot.SchedulerData;
+
+		SchedulerData.PendingNoiseTasks = GenerationScheduler->GetPendingTaskCount(ETerrainGenerationTaskType::Noise);
+		SchedulerData.PendingMeshTasks = GenerationScheduler->GetPendingTaskCount(ETerrainGenerationTaskType::Mesh);
+		SchedulerData.PendingCollisionTasks = GenerationScheduler->GetPendingTaskCount(ETerrainGenerationTaskType::Collision);
+
+		SchedulerData.ActiveNoiseTasks = GenerationScheduler->GetActiveTaskCount(ETerrainGenerationTaskType::Noise);
+		SchedulerData.ActiveMeshTasks = GenerationScheduler->GetActiveTaskCount(ETerrainGenerationTaskType::Mesh);
+		SchedulerData.ActiveCollisionTasks = GenerationScheduler->GetActiveTaskCount(ETerrainGenerationTaskType::Collision);
+
+		SchedulerData.CompletedResults = GenerationScheduler->GetCompletedResultCount();
+	}
 }
