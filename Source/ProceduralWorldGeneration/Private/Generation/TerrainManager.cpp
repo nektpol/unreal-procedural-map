@@ -87,9 +87,11 @@ void ATerrainManager::Tick(float DeltaSeconds)
 void ATerrainManager::GenerateTerrainChunks()
 {
 	InitializeLODSettings();
-	
+
 	ChunkGenerationParameters.HeightCurve = HeightCurve ? HeightCurve->FloatCurve : FRichCurve();
-	
+
+	InvalidateStreamingRequirements();
+
 	ClearTerrainChunks();
 	UpdateTerrain();
 }
@@ -641,6 +643,8 @@ FGuid ATerrainManager::RegisterStreamingSource(const FTerrainStreamingSource& So
 		StreamingSourceOwners.Add(SourceID, TWeakObjectPtr<AActor>(SourceOwner));
 	}
 
+	InvalidateStreamingRequirements();
+
 	return SourceID;
 }
 
@@ -658,7 +662,19 @@ bool ATerrainManager::UpdateStreamingSource(const FGuid& SourceID, const FTerrai
 		return false;
 	}
 
+	if (ExistingSource->WorldLocation == Source.WorldLocation
+		&& ExistingSource->Radius == Source.Radius
+		&& ExistingSource->bRequiresVisual == Source.bRequiresVisual
+		&& ExistingSource->bRequiresCollision == Source.bRequiresCollision
+		&& ExistingSource->VisualLOD == Source.VisualLOD
+		&& ExistingSource->Priority == Source.Priority)
+	{
+		return true;
+	}
+
 	*ExistingSource = Source;
+
+	InvalidateStreamingRequirements();
 
 	return true;
 }
@@ -667,7 +683,14 @@ bool ATerrainManager::UnregisterStreamingSource(const FGuid& SourceID)
 {
 	StreamingSourceOwners.Remove(SourceID);
 
-	return StreamingSources.Remove(SourceID) > 0;
+	if (StreamingSources.Remove(SourceID) == 0)
+	{
+		return false;
+	}
+
+	InvalidateStreamingRequirements();
+
+	return true;
 }
 
 FTerrainGenerationPriority ATerrainManager::CalculateGenerationPriority(const FIntPoint& ChunkCoord, ETerrainGenerationTaskType TaskType) const
@@ -705,124 +728,121 @@ FTerrainGenerationPriority ATerrainManager::CalculateGenerationPriority(const FI
 		BestPriority = FTerrainGenerationPriority(CameraStreamingPriority, CameraDistanceSquared);
 	}
 
-	for (const auto& Pair : StreamingSources)
+	const FChunkStreamingRequirements* Requirements = StreamingRequirements.Find(ChunkCoord);
+
+	if (!Requirements)
 	{
-		const FTerrainStreamingSource& Source = Pair.Value;
+		return BestPriority;
+	}
 
-		switch (TaskType)
+	const FTerrainGenerationPriority* CachedPriority = nullptr;
+
+	switch (TaskType)
+	{
+	case ETerrainGenerationTaskType::Noise:
+		if (Requirements->bRequired)
 		{
-		case ETerrainGenerationTaskType::Noise:
-			break;
-
-		case ETerrainGenerationTaskType::Mesh:
-			if (!Source.bRequiresVisual)
-			{
-				continue;
-			}
-			break;
-
-		case ETerrainGenerationTaskType::Collision:
-			if (!Source.bRequiresCollision)
-			{
-				continue;
-			}
-			break;
-
-		default:
-			continue;
+			CachedPriority = &Requirements->NoisePriority;
 		}
+		break;
 
-		const FVector2D SourcePosition(Source.WorldLocation.X, Source.WorldLocation.Y);
-		const double SourceDistanceSquared = ChunkBounds.ComputeSquaredDistanceToPoint(SourcePosition);
-
-		if (Source.Radius == 0.f)
+	case ETerrainGenerationTaskType::Mesh:
+		if (Requirements->bRequiresVisual)
 		{
-			if (ChunkCoord != GetChunkCoordinate(Source.WorldLocation))
-			{
-				continue;
-			}
+			CachedPriority = &Requirements->MeshPriority;
 		}
-		else if (SourceDistanceSquared > FMath::Square(static_cast<double>(Source.Radius)))
-		{
-			continue;
-		}
+		break;
 
-		const FTerrainGenerationPriority SourcePriority(Source.Priority, SourceDistanceSquared);
-
-		if (!bHasRelevantSource || SourcePriority.IsHigherPriorityThan(BestPriority))
+	case ETerrainGenerationTaskType::Collision:
+		if (Requirements->bRequiresCollision)
 		{
-			BestPriority = SourcePriority;
-			bHasRelevantSource = true;
+			CachedPriority = &Requirements->CollisionPriority;
 		}
+		break;
+
+	default:
+		break;
+	}
+
+	if (CachedPriority && (!bHasRelevantSource || CachedPriority->IsHigherPriorityThan(BestPriority)))
+	{
+		return *CachedPriority;
 	}
 
 	return BestPriority;
 }
 
-void ATerrainManager::AddStreamingRequirements(const FVector& WorldLocation, float Radius, bool bRequiresVisual, bool bRequiresCollision, int32 VisualLOD)
+void ATerrainManager::AddStreamingRequirements(const FTerrainStreamingSource& Source)
 {
 	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
 
-	if (!FMath::IsFinite(ChunkWorldSize) || ChunkWorldSize <= 0.0 || !FMath::IsFinite(Radius) || Radius < 0.f || WorldLocation.ContainsNaN())
+	if (!FMath::IsFinite(ChunkWorldSize) || ChunkWorldSize <= 0.0 || !IsValidStreamingSource(Source))
 	{
 		return;
 	}
 
-	if (Radius == 0.f)
-	{
-		FChunkStreamingRequirements& Requirements = StreamingRequirements.FindOrAdd(GetChunkCoordinate(WorldLocation));
+	const FVector2D Center(Source.WorldLocation.X, Source.WorldLocation.Y);
 
-		Requirements.AddSource(bRequiresVisual, bRequiresCollision, VisualLOD);
+	if (Source.Radius == 0.f)
+	{
+		const FIntPoint ChunkCoord = GetChunkCoordinate(Source.WorldLocation);
+
+		FChunkStreamingRequirements& Requirements = StreamingRequirements.FindOrAdd(ChunkCoord);
+
+		const FTerrainGenerationPriority SourcePriority(Source.Priority, 0.0);
+
+		Requirements.AddSource(Source.bRequiresVisual, Source.bRequiresCollision, Source.VisualLOD, SourcePriority);
 
 		return;
 	}
 
-	const FVector2D Center(WorldLocation.X, WorldLocation.Y);
 	const double HalfSize = ChunkWorldSize * 0.5;
-	const double RadiusSquared = FMath::Square(static_cast<double>(Radius));
+	const double RadiusSquared = FMath::Square(static_cast<double>(Source.Radius));
 
-	const int32 MinX = FMath::CeilToInt((Center.X - Radius - HalfSize) / ChunkWorldSize);
-	const int32 MaxX = FMath::FloorToInt((Center.X + Radius + HalfSize) / ChunkWorldSize);
-	const int32 MinY = FMath::CeilToInt((Center.Y - Radius - HalfSize) / ChunkWorldSize);
-	const int32 MaxY = FMath::FloorToInt((Center.Y + Radius + HalfSize) / ChunkWorldSize);
-
-	const FVector2D ChunkExtent(HalfSize, HalfSize);
+	const int32 MinX = FMath::CeilToInt((Center.X - Source.Radius - HalfSize) / ChunkWorldSize);
+	const int32 MaxX = FMath::FloorToInt((Center.X + Source.Radius + HalfSize) / ChunkWorldSize);
+	const int32 MinY = FMath::CeilToInt((Center.Y - Source.Radius - HalfSize) / ChunkWorldSize);
+	const int32 MaxY = FMath::FloorToInt((Center.Y + Source.Radius + HalfSize) / ChunkWorldSize);
 
 	for (int32 Y = MinY; Y <= MaxY; Y++)
 	{
 		for (int32 X = MinX; X <= MaxX; X++)
 		{
 			const FIntPoint ChunkCoord(X, Y);
-			const FVector2D ChunkCenter(X * ChunkWorldSize, Y * ChunkWorldSize);
-			const FBox2D ChunkBounds(ChunkCenter - ChunkExtent, ChunkCenter + ChunkExtent);
 
-			if (ChunkBounds.ComputeSquaredDistanceToPoint(Center) > RadiusSquared)
+			const FBox2D ChunkBounds = GetChunkBounds(ChunkCoord);
+
+			const double DistanceSquared = ChunkBounds.ComputeSquaredDistanceToPoint(Center);
+
+			if (DistanceSquared > RadiusSquared)
 			{
 				continue;
 			}
 
+			const FTerrainGenerationPriority SourcePriority(Source.Priority, DistanceSquared);
+
 			FChunkStreamingRequirements& Requirements = StreamingRequirements.FindOrAdd(ChunkCoord);
 
-			Requirements.AddSource(bRequiresVisual, bRequiresCollision, VisualLOD);
+			Requirements.AddSource(Source.bRequiresVisual, Source.bRequiresCollision, Source.VisualLOD, SourcePriority);
 		}
 	}
 }
 
 void ATerrainManager::UpdateStreamingRequirements()
 {
+	if (!bStreamingRequirementsDirty)
+	{
+		return;
+	}
+
 	StreamingRequirements.Reset();
 
 	for (const auto& Pair : StreamingSources)
 	{
-		const FTerrainStreamingSource& Source = Pair.Value;
-
-		AddStreamingRequirements(
-			Source.WorldLocation,
-			Source.Radius,
-			Source.bRequiresVisual,
-			Source.bRequiresCollision,
-			Source.VisualLOD);
+		AddStreamingRequirements(Pair.Value);
 	}
+
+	bStreamingRequirementsDirty = false;
 }
 
 void ATerrainManager::InitializeGenerationScheduler()
@@ -872,8 +892,16 @@ void ATerrainManager::CleanupInvalidStreamingSources()
 			continue;
 		}
 
-		StreamingSources.Remove(It.Key());
+		if (StreamingSources.Remove(It.Key()) > 0)
+		{
+			InvalidateStreamingRequirements();
+		}
 
 		It.RemoveCurrent();
 	}
+}
+
+void ATerrainManager::InvalidateStreamingRequirements()
+{
+	bStreamingRequirementsDirty = true;
 }

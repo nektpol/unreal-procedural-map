@@ -379,6 +379,7 @@ void ATerrainChunk::RequestNoiseMap()
 				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FNoiseMap GeneratedNoiseMap) mutable
 				{
 					QueueCompletedGenerationResult(
+						ETerrainGenerationTaskType::Noise,
 						WeakThis,
 						RequestID,
 						[NoiseMapData = MoveTemp(GeneratedNoiseMap)](ATerrainChunk& TargetChunk) mutable
@@ -443,6 +444,7 @@ void ATerrainChunk::RequestMeshData()
 				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
 				{
 					QueueCompletedGenerationResult(
+						ETerrainGenerationTaskType::Mesh,
 						WeakThis,
 						RequestID,
 						[GeneratedMeshData = MoveTemp(MeshData)](ATerrainChunk& TargetChunk) mutable
@@ -544,6 +546,7 @@ void ATerrainChunk::RequestCollisionData()
 				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
 				{
 					QueueCompletedGenerationResult(
+						ETerrainGenerationTaskType::Collision,
 						WeakThis,
 						RequestID,
 						[GeneratedMeshData = MoveTemp(MeshData)](ATerrainChunk& TargetChunk) mutable
@@ -630,8 +633,7 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 	return true;
 }
 
-void ATerrainChunk::QueueCompletedGenerationResult(TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, 
-	TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion)
+void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion)
 {
 	check(IsInGameThread());
 
@@ -652,6 +654,14 @@ void ATerrainChunk::QueueCompletedGenerationResult(TWeakObjectPtr<ATerrainChunk>
 	}
 
 	Scheduler->EnqueueCompletedResult(
+		Type,
+		Chunk->GetChunkCoordinate(),
+		[WeakChunk, RequestID]()
+		{
+			const ATerrainChunk* TargetChunk = WeakChunk.Get();
+
+			return IsValid(TargetChunk) && TargetChunk->GenerationID == RequestID;
+		},
 		[WeakChunk, RequestID, ApplyResult = MoveTemp(ApplyResult)]()
 		{
 			ATerrainChunk* TargetChunk = WeakChunk.Get();

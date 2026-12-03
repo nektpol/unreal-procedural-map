@@ -175,8 +175,8 @@ private:
 
 	void UpdateStreamingRequirements();
 
-	void AddStreamingRequirements(const FVector& WorldLocation, float Radius, bool bRequiresVisual, bool bRequiresCollision, int32 VisualLOD);
-
+	void AddStreamingRequirements(const FTerrainStreamingSource& Source);
+	
 	bool IsValidStreamingSource(const FTerrainStreamingSource& Source) const;
 	
 	FTerrainGenerationPriority CalculateGenerationPriority(const FIntPoint& ChunkCoord, ETerrainGenerationTaskType TaskType) const;	
@@ -188,4 +188,8 @@ private:
 	TMap<FGuid, TWeakObjectPtr<AActor>> StreamingSourceOwners;
 
 	void CleanupInvalidStreamingSources();
+	
+	bool bStreamingRequirementsDirty = true;
+
+	void InvalidateStreamingRequirements();
 };

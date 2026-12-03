@@ -25,8 +25,7 @@ public:
 	using FPriorityProvider = TFunction<FTerrainGenerationPriority(const FIntPoint&, ETerrainGenerationTaskType)>;
 
 	void Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask);
-	void EnqueueCompletedResult(FApplyResult ApplyResult, FCompletion Completion);
-
+	void EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion);
 	void SetPriorityProvider(FPriorityProvider InPriorityProvider);
 	void SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit);
 	void SetSubmissionBudget(int32 MaxSubmissions, double TimeBudgetMs, bool bEnabled);
@@ -50,6 +49,12 @@ private:
 
 	struct FCompletedTask
 	{
+		FIntPoint ChunkCoord = FIntPoint::ZeroValue;
+
+		ETerrainGenerationTaskType Type = ETerrainGenerationTaskType::Noise;
+
+		TFunction<bool()> IsRequestValid;
+
 		FApplyResult ApplyResult;
 		FCompletion Completion;
 	};
@@ -77,4 +82,8 @@ private:
 	void OnTaskCompleted(ETerrainGenerationTaskType Type);
 
 	int32 FindHighestPriorityTask(ETerrainGenerationTaskType Type, const TArray<FQueuedTask>& Queue) const;
+	int32 FindHighestPriorityCompletedResult() const;
+
+	void DiscardInvalidCompletedResults();
+
 };

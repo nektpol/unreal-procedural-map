@@ -21,9 +21,19 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const
 	Queues[Index].Add(MoveTemp(Task));
 }
 
-void FTerrainGenerationScheduler::EnqueueCompletedResult(FApplyResult ApplyResult, FCompletion Completion)
+void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion)
 {
 	check(IsInGameThread());
+
+	if (!IsRequestValid || !IsRequestValid())
+	{
+		if (Completion)
+		{
+			Completion();
+		}
+
+		return;
+	}
 
 	if (!bSubmissionBudgetEnabled)
 	{
@@ -41,6 +51,10 @@ void FTerrainGenerationScheduler::EnqueueCompletedResult(FApplyResult ApplyResul
 	}
 
 	FCompletedTask Task;
+
+	Task.ChunkCoord = ChunkCoord;
+	Task.Type = Type;
+	Task.IsRequestValid = MoveTemp(IsRequestValid);
 	Task.ApplyResult = MoveTemp(ApplyResult);
 	Task.Completion = MoveTemp(Completion);
 
@@ -138,6 +152,8 @@ void FTerrainGenerationScheduler::ProcessCompletedResults()
 
 	int32 ProcessedResults = 0;
 
+	DiscardInvalidCompletedResults();
+
 	while (!CompletedResults.IsEmpty() && ProcessedResults < MaxSubmissionsPerFrame)
 	{
 		if (ProcessedResults > 0 && SubmissionTimeBudgetMs > 0.0)
@@ -150,21 +166,28 @@ void FTerrainGenerationScheduler::ProcessCompletedResults()
 			}
 		}
 
-		FCompletedTask Task = MoveTemp(CompletedResults[0]);
+		const int32 TaskIndex = FindHighestPriorityCompletedResult();
 
-		CompletedResults.RemoveAt(0, 1, EAllowShrinking::No);
+		if (TaskIndex == INDEX_NONE)
+		{
+			break;
+		}
 
-		if (Task.ApplyResult)
+		FCompletedTask Task = MoveTemp(CompletedResults[TaskIndex]);
+
+		CompletedResults.RemoveAt(TaskIndex, 1, EAllowShrinking::No);
+
+		if (Task.IsRequestValid && Task.IsRequestValid() && Task.ApplyResult)
 		{
 			Task.ApplyResult();
+
+			++ProcessedResults;
 		}
 
 		if (Task.Completion)
 		{
 			Task.Completion();
 		}
-
-		++ProcessedResults;
 	}
 }
 
@@ -265,4 +288,67 @@ void FTerrainGenerationScheduler::SetPriorityProvider(FPriorityProvider InPriori
 	check(IsInGameThread());
 
 	PriorityProvider = MoveTemp(InPriorityProvider);
+}
+
+int32 FTerrainGenerationScheduler::FindHighestPriorityCompletedResult() const
+{
+	int32 BestIndex = INDEX_NONE;
+
+	FTerrainGenerationPriority BestPriority;
+
+	for (int32 Index = 0; Index < CompletedResults.Num(); Index++)
+	{
+		const FCompletedTask& Task = CompletedResults[Index];
+
+		if (!Task.IsRequestValid || !Task.IsRequestValid())
+		{
+			continue;
+		}
+
+		const FTerrainGenerationPriority Priority = PriorityProvider
+			? PriorityProvider(Task.ChunkCoord, Task.Type)
+			: FTerrainGenerationPriority();
+
+		if (!FMath::IsFinite(Priority.DistanceSquared))
+		{
+			continue;
+		}
+
+		if (BestIndex == INDEX_NONE || Priority.IsHigherPriorityThan(BestPriority))
+		{
+			BestIndex = Index;
+			BestPriority = Priority;
+		}
+	}
+
+	return BestIndex;
+}
+
+void FTerrainGenerationScheduler::DiscardInvalidCompletedResults()
+{
+	check(IsInGameThread());
+
+	TArray<FCompletion> DiscardedCompletions;
+
+	for (int32 Index = CompletedResults.Num() - 1; Index >= 0; Index--)
+	{
+		FCompletedTask& Task = CompletedResults[Index];
+
+		if (Task.IsRequestValid && Task.IsRequestValid())
+		{
+			continue;
+		}
+
+		if (Task.Completion)
+		{
+			DiscardedCompletions.Add(MoveTemp(Task.Completion));
+		}
+
+		CompletedResults.RemoveAt(Index, 1, EAllowShrinking::No);
+	}
+
+	for (FCompletion& Completion : DiscardedCompletions)
+	{
+		Completion();
+	}
 }
