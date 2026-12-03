@@ -7,8 +7,11 @@
 #include "Generation/ChunkGenerationParameters.h"
 #include "Terrain/ChunkLODSettings.h"
 #include "Terrain/TerrainReadinessType.h"
-#include "ProceduralWorldGeneration/Public/Terrain/TerrainReadinessProgress.h"
+#include "Terrain/TerrainReadinessProgress.h"
 #include "Terrain/TerrainReadinessRequest.h"
+#include "Terrain/TerrainStreamingSource.h"
+#include "ChunkStreamingRequirements.h"
+#include "Terrain/TerrainStreamingPriority.h"
 #include "TerrainGenerationScheduler.h"
 #include "TerrainManager.generated.h"
 
@@ -72,6 +75,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Terrain|Readiness")
 	bool CancelAreaReadinessRequest(const FGuid& RequestID);
 	
+	UFUNCTION(BlueprintCallable, Category = "Terrain|Streaming")
+	FGuid RegisterStreamingSource(const FTerrainStreamingSource& Source, AActor* SourceOwner = nullptr);
+
+	UFUNCTION(BlueprintCallable, Category = "Terrain|Streaming")
+	bool UpdateStreamingSource(const FGuid& SourceID, const FTerrainStreamingSource& Source);
+
+	UFUNCTION(BlueprintCallable, Category = "Terrain|Streaming")
+	bool UnregisterStreamingSource(const FGuid& SourceID);
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -107,6 +119,9 @@ private:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|Generation|Submission", meta = (ClampMin = "0.0", AllowPrivateAccess = "true"))
 	float SubmissionTimeBudgetMs = 2.0f;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain|Streaming", meta = (AllowPrivateAccess = "true"))
+	ETerrainStreamingPriority CameraStreamingPriority = ETerrainStreamingPriority::Normal;
+	
 	TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
 	float MaxViewDistance = 0;
@@ -130,6 +145,7 @@ private:
 	void UpdateReadinessRequests();
 	
 	void UpdateTerrain();
+	void EnsureChunkExists(const FIntPoint& ChunkCoord);
 	void GenerateMissingChunks();
 	void UpdateChunkVisibility();
 	
@@ -151,5 +167,25 @@ private:
 	void ReleaseChunk(ATerrainChunk* Chunk);
 	void RecycleDistantChunks();
 
+	
+	UPROPERTY(Transient, DuplicateTransient)
+	TMap<FGuid, FTerrainStreamingSource> StreamingSources;
 
+	TMap<FIntPoint, FChunkStreamingRequirements> StreamingRequirements;
+
+	void UpdateStreamingRequirements();
+
+	void AddStreamingRequirements(const FVector& WorldLocation, float Radius, bool bRequiresVisual, bool bRequiresCollision, int32 VisualLOD);
+
+	bool IsValidStreamingSource(const FTerrainStreamingSource& Source) const;
+	
+	FTerrainGenerationPriority CalculateGenerationPriority(const FIntPoint& ChunkCoord, ETerrainGenerationTaskType TaskType) const;	
+
+	void InitializeGenerationScheduler();
+
+	FBox2D GetChunkBounds(const FIntPoint& ChunkCoord) const;
+	
+	TMap<FGuid, TWeakObjectPtr<AActor>> StreamingSourceOwners;
+
+	void CleanupInvalidStreamingSources();
 };

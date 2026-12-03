@@ -68,6 +68,11 @@ void ATerrainChunk::GenerateChunk()
 		return;
 	}
 
+	if (!IsChunkVisible())
+	{
+		return;
+	}
+
 	InitializeMaterials();
 
 	switch (GenerationParameters.DrawType)
@@ -76,6 +81,7 @@ void ATerrainChunk::GenerateChunk()
 		if (IsValid(NoiseMapMaterialInstance))
 		{
 			GeneratePlane();
+
 			UTexture2D* NoiseTexture = NoiseMap.GenerateTexture();
 
 			if (IsValid(NoiseTexture))
@@ -90,13 +96,14 @@ void ATerrainChunk::GenerateChunk()
 		GeneratePlane();
 		ApplyColoredTextureToMesh();
 		break;
-	
+
 	case ENoiseDrawType::Mesh:
 		RequestMeshData();
 		break;
 
 	default:
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::GenerateMap - Invalid draw type"));
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::GenerateChunk - Invalid draw type"));
+		break;
 	}
 }
 
@@ -244,7 +251,29 @@ double ATerrainChunk::GetSquaredDistanceToChunk(const FVector2D& Position) const
 
 void ATerrainChunk::SetChunkVisible(bool bVisible)
 {
+	if (!IsValid(TerrainMesh))
+	{
+		return;
+	}
+
+	const bool bWasVisible = TerrainMesh->IsVisible();
+
+	if (bWasVisible == bVisible)
+	{
+		return;
+	}
+
 	TerrainMesh->SetVisibility(bVisible);
+
+	if (bVisible && NoiseMap.IsValid())
+	{
+		InitializeMaterials();
+
+		if (GenerationParameters.DrawType != ENoiseDrawType::Mesh && !IsVisualReady())
+		{
+			GenerateChunk();
+		}
+	}
 }
 
 bool ATerrainChunk::IsChunkVisible() const
@@ -254,6 +283,12 @@ bool ATerrainChunk::IsChunkVisible() const
 
 void ATerrainChunk::SetLOD(int32 NewLOD)
 {
+	if (NewLOD == INDEX_NONE)
+	{
+		DesiredLOD = INDEX_NONE;
+		return;
+	}
+
 	DesiredLOD = FMath::Clamp(NewLOD, 0, 6);
 
 	if (GenerationParameters.DrawType != ENoiseDrawType::Mesh)
@@ -261,12 +296,7 @@ void ATerrainChunk::SetLOD(int32 NewLOD)
 		return;
 	}
 
-	if (CurrentLOD == DesiredLOD || RequestedLOD != INDEX_NONE)
-	{
-		return;
-	}
-
-	if (!NoiseMap.IsValid())
+	if (!IsChunkVisible() || CurrentLOD == DesiredLOD || RequestedLOD != INDEX_NONE || !NoiseMap.IsValid())
 	{
 		return;
 	}
@@ -346,7 +376,7 @@ void ATerrainChunk::RequestNoiseMap()
 				Chunk.GenerationParameters.MapChunkSize,
 				Chunk.GenerationParameters.MapChunkSize,
 				Chunk.GenerationParameters.NoiseGenerationParameters,
-				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FNoiseMap GeneratedNoiseMap)
+				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FNoiseMap GeneratedNoiseMap) mutable
 				{
 					QueueCompletedGenerationResult(
 						WeakThis,
@@ -410,7 +440,7 @@ void ATerrainChunk::RequestMeshData()
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
 				Chunk.GenerationParameters.HeightCurve,
 				Chunk.RequestedLOD,
-				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData)
+				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
 				{
 					QueueCompletedGenerationResult(
 						WeakThis,
@@ -511,7 +541,7 @@ void ATerrainChunk::RequestCollisionData()
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
 				Chunk.GenerationParameters.HeightCurve,
 				Chunk.GenerationParameters.CollisionLOD,
-				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData)
+				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
 				{
 					QueueCompletedGenerationResult(
 						WeakThis,
@@ -577,22 +607,12 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 
 	Scheduler->Enqueue(
 		Type,
+		ChunkCoordinate,
 		[WeakThis, RequestID]()
 		{
 			const ATerrainChunk* Chunk = WeakThis.Get();
 
 			return IsValid(Chunk) && Chunk->GenerationID == RequestID;
-		},
-		[WeakThis, RequestID](const FVector2D& ViewerPosition)
-		{
-			const ATerrainChunk* Chunk = WeakThis.Get();
-
-			if (!IsValid(Chunk) || Chunk->GenerationID != RequestID)
-			{
-				return TNumericLimits<double>::Max();
-			}
-
-			return Chunk->GetSquaredDistanceToChunk(ViewerPosition);
 		},
 		[WeakThis, RequestID, StartTask = MoveTemp(StartTask)](FTerrainGenerationScheduler::FCompletion Completion)
 		{

@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "ChunkGenerationParameters.h"
-#include "../NoiseMap/NoiseMap.h"
+#include "NoiseMap/NoiseMap.h"
 #include "Terrain/TerrainMeshData.h"
 #include "GameFramework/Actor.h"
 #include "TerrainGenerationScheduler.h"
@@ -52,6 +52,16 @@ public:
 		GenerationScheduler = InScheduler;
 	}
 	
+	void SetChunkCoordinate(const FIntPoint& InChunkCoordinate)
+	{
+		ChunkCoordinate = InChunkCoordinate;
+	}
+
+	FIntPoint GetChunkCoordinate() const
+	{
+		return ChunkCoordinate;
+	}
+	
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	
@@ -70,6 +80,9 @@ private:
 
 	UPROPERTY(Transient, BlueprintReadOnly,Category = "Map Generation|Generated Data",meta = (AllowPrivateAccess = "true"))
 	FTerrainMeshData TerrainMeshData;
+	
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Terrain", meta = (AllowPrivateAccess = "true"))
+	FIntPoint ChunkCoordinate = FIntPoint::ZeroValue;
 	
 	uint64 GenerationID = 0;
 	

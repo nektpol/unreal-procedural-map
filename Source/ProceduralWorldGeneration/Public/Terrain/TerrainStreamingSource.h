@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TerrainStreamingPriority.h"
 #include "TerrainStreamingSource.generated.h"
 
 USTRUCT(BlueprintType)
@@ -24,4 +25,7 @@ struct PROCEDURALWORLDGENERATION_API FTerrainStreamingSource
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0", ClampMax = "6"))
 	int32 VisualLOD = 2;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite)
+	ETerrainStreamingPriority Priority = ETerrainStreamingPriority::Normal;
 };

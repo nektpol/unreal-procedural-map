@@ -63,6 +63,10 @@ void ATerrainManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	ReadinessRequests.Empty();
 	LastReportedReadyChunks.Empty();
 
+	StreamingSourceOwners.Empty();
+	StreamingSources.Empty();
+	StreamingRequirements.Empty();
+
 	Pawn = nullptr;
 
 	Super::EndPlay(EndPlayReason);
@@ -92,10 +96,7 @@ void ATerrainManager::GenerateTerrainChunks()
 
 void ATerrainManager::UpdateTerrain()
 {
-	if (!GenerationScheduler.IsValid())
-	{
-		GenerationScheduler = MakeShared<FTerrainGenerationScheduler, ESPMode::ThreadSafe>();
-	}
+	InitializeGenerationScheduler();
 
 	GenerationScheduler->SetConcurrencyLimits(MaxConcurrentNoiseTasks, MaxConcurrentMeshTasks, MaxConcurrentCollisionTasks);
 
@@ -105,7 +106,8 @@ void ATerrainManager::UpdateTerrain()
 
 	PawnLocation = GetPawnLocation();
 
-	GenerationScheduler->SetViewerPosition(FVector2D(PawnLocation.X, PawnLocation.Y));
+	CleanupInvalidStreamingSources();
+	UpdateStreamingRequirements();
 
 	RecycleDistantChunks();
 	GenerateMissingChunks();
@@ -117,9 +119,28 @@ void ATerrainManager::UpdateTerrain()
 	UpdateReadinessRequests();
 }
 
+void ATerrainManager::EnsureChunkExists(const FIntPoint& ChunkCoord)
+{
+	if (IsValid(GetChunkAtCoordinate(ChunkCoord)))
+	{
+		return;
+	}
+
+	ATerrainChunk* Chunk = AcquireChunk(ChunkCoord);
+
+	if (!IsValid(Chunk))
+	{
+		return;
+	}
+
+	TerrainMap.Add(ChunkCoord, Chunk);
+
+	Chunk->GenerateChunk();
+}
+
 void ATerrainManager::GenerateMissingChunks()
 {
-	if (!GetWorld() || LODSettings.IsEmpty())
+	if (!GetWorld())
 	{
 		return;
 	}
@@ -131,31 +152,25 @@ void ATerrainManager::GenerateMissingChunks()
 		return;
 	}
 
-	const int32 ChunkViewRadius = FMath::CeilToInt(MaxViewDistance / ChunkWorldSize);
-	const FIntPoint CurrentChunkCoord = GetChunkCoordinate(PawnLocation);
-
-	for (int32 Y = -ChunkViewRadius; Y <= ChunkViewRadius; Y++)
+	// Generate camera-required terrain.
+	if (!LODSettings.IsEmpty())
 	{
-		for (int32 X = -ChunkViewRadius; X <= ChunkViewRadius; X++)
+		const int32 ChunkViewRadius = FMath::CeilToInt(MaxViewDistance / ChunkWorldSize);
+		const FIntPoint CurrentChunkCoord = GetChunkCoordinate(PawnLocation);
+
+		for (int32 Y = -ChunkViewRadius; Y <= ChunkViewRadius; Y++)
 		{
-			const FIntPoint ChunkCoord = CurrentChunkCoord + FIntPoint(X, Y);
-
-			if (IsValid(GetChunkAtCoordinate(ChunkCoord)))
+			for (int32 X = -ChunkViewRadius; X <= ChunkViewRadius; X++)
 			{
-				continue;
+				EnsureChunkExists(CurrentChunkCoord + FIntPoint(X, Y));
 			}
-
-			ATerrainChunk* Chunk = AcquireChunk(ChunkCoord);
-
-			if (!IsValid(Chunk))
-			{
-				continue;
-			}
-
-			TerrainMap.Add(ChunkCoord, Chunk);
-
-			Chunk->GenerateChunk();
 		}
+	}
+
+	// Generate terrain required by gameplay streaming sources.
+	for (const auto& Pair : StreamingRequirements)
+	{
+		EnsureChunkExists(Pair.Key);
 	}
 }
 
@@ -401,18 +416,28 @@ void ATerrainManager::UpdateChunkVisibility()
 		}
 
 		const double DistanceSquared = Chunk->GetSquaredDistanceToChunk(ViewerPosition);
-		const int32 DesiredLOD = GetLODForDistanceSquared(DistanceSquared);
-		const bool bVisible = DesiredLOD != INDEX_NONE;
 
-		Chunk->SetChunkVisible(bVisible);
+		int32 DesiredLOD = GetLODForDistanceSquared(DistanceSquared);
 
-		if (bVisible)
+		bool bNeedsVisual = DesiredLOD != INDEX_NONE;
+		bool bNeedsCollision = bNeedsVisual && DistanceSquared <= CollisionDistanceSquared;
+
+		if (const FChunkStreamingRequirements* Requirements = StreamingRequirements.Find(Pair.Key))
 		{
-			Chunk->SetLOD(DesiredLOD);
+			bNeedsCollision |= Requirements->bRequiresCollision;
+
+			if (Requirements->bRequiresVisual)
+			{
+				bNeedsVisual = true;
+
+				DesiredLOD = DesiredLOD == INDEX_NONE
+					? Requirements->VisualLOD
+					: FMath::Min(DesiredLOD, Requirements->VisualLOD);
+			}
 		}
 
-		const bool bNeedsCollision = bVisible && DistanceSquared <= CollisionDistanceSquared;
-
+		Chunk->SetChunkVisible(bNeedsVisual);
+		Chunk->SetLOD(DesiredLOD);
 		Chunk->SetCollisionRequired(bNeedsCollision);
 	}
 }
@@ -461,6 +486,11 @@ int32 ATerrainManager::GetLODForDistanceSquared(double DistanceSquared) const
 bool ATerrainManager::CanRecycleChunk(const ATerrainChunk* Chunk) const
 {
 	if (!IsValid(Chunk))
+	{
+		return false;
+	}
+
+	if (StreamingRequirements.Contains(Chunk->GetChunkCoordinate()))
 	{
 		return false;
 	}
@@ -514,9 +544,7 @@ void ATerrainManager::RecycleDistantChunks()
 
 ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 {
-	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
-
-	const FVector ChunkLocation(ChunkCoord.X * ChunkWorldSize, ChunkCoord.Y * ChunkWorldSize, 0.0);
+	const FVector ChunkLocation = GetChunkWorldLocation(ChunkCoord);
 	const FTransform ChunkTransform(FRotator::ZeroRotator, ChunkLocation);
 
 	FChunkGenerationParameters ChunkParams = ChunkGenerationParameters;
@@ -527,7 +555,6 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 
 	ATerrainChunk* Chunk = nullptr;
 
-	// Attempt to reuse an existing actor
 	while (!ChunkPool.IsEmpty())
 	{
 		Chunk = ChunkPool.Pop(EAllowShrinking::No).Get();
@@ -544,6 +571,7 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 	{
 		Chunk->SetActorTransform(ChunkTransform);
 		Chunk->SetChunkParameters(ChunkParams);
+		Chunk->SetChunkCoordinate(ChunkCoord);
 	}
 	else
 	{
@@ -566,6 +594,8 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 		}
 
 		Chunk->SetChunkParameters(ChunkParams);
+		Chunk->SetChunkCoordinate(ChunkCoord);
+
 		Chunk->FinishSpawning(ChunkTransform);
 
 		Chunk->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
@@ -579,4 +609,271 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 	Chunk->SetGenerationScheduler(GenerationScheduler);
 
 	return Chunk;
+}
+
+bool ATerrainManager::IsValidStreamingSource(const FTerrainStreamingSource& Source) const
+{
+	return !Source.WorldLocation.ContainsNaN()
+		&& FMath::IsFinite(Source.Radius)
+		&& Source.Radius >= 0.f
+		&& Source.VisualLOD >= 0
+		&& Source.VisualLOD <= 6;
+}
+
+FGuid ATerrainManager::RegisterStreamingSource(const FTerrainStreamingSource& Source, AActor* SourceOwner)
+{
+	if (!IsValidStreamingSource(Source))
+	{
+		return FGuid();
+	}
+
+	if (SourceOwner && (!IsValid(SourceOwner) || SourceOwner->IsActorBeingDestroyed() || SourceOwner->GetWorld() != GetWorld()))
+	{
+		return FGuid();
+	}
+
+	const FGuid SourceID = FGuid::NewGuid();
+
+	StreamingSources.Add(SourceID, Source);
+
+	if (SourceOwner)
+	{
+		StreamingSourceOwners.Add(SourceID, TWeakObjectPtr<AActor>(SourceOwner));
+	}
+
+	return SourceID;
+}
+
+bool ATerrainManager::UpdateStreamingSource(const FGuid& SourceID, const FTerrainStreamingSource& Source)
+{
+	if (!IsValidStreamingSource(Source))
+	{
+		return false;
+	}
+
+	FTerrainStreamingSource* ExistingSource = StreamingSources.Find(SourceID);
+
+	if (!ExistingSource)
+	{
+		return false;
+	}
+
+	*ExistingSource = Source;
+
+	return true;
+}
+
+bool ATerrainManager::UnregisterStreamingSource(const FGuid& SourceID)
+{
+	StreamingSourceOwners.Remove(SourceID);
+
+	return StreamingSources.Remove(SourceID) > 0;
+}
+
+FTerrainGenerationPriority ATerrainManager::CalculateGenerationPriority(const FIntPoint& ChunkCoord, ETerrainGenerationTaskType TaskType) const
+{
+	const FBox2D ChunkBounds = GetChunkBounds(ChunkCoord);
+
+	const FVector2D ViewerPosition(PawnLocation.X, PawnLocation.Y);
+	const double CameraDistanceSquared = ChunkBounds.ComputeSquaredDistanceToPoint(ViewerPosition);
+
+	FTerrainGenerationPriority BestPriority(ETerrainStreamingPriority::Low, CameraDistanceSquared);
+
+	const int32 CameraLOD = GetLODForDistanceSquared(CameraDistanceSquared);
+	const bool bCameraRequiresVisual = CameraLOD != INDEX_NONE;
+	const bool bCameraRequiresCollision = bCameraRequiresVisual && CameraDistanceSquared <= FMath::Square(static_cast<double>(CollisionDistance));
+
+	bool bHasRelevantSource = false;
+
+	switch (TaskType)
+	{
+	case ETerrainGenerationTaskType::Noise:
+	case ETerrainGenerationTaskType::Mesh:
+		bHasRelevantSource = bCameraRequiresVisual;
+		break;
+
+	case ETerrainGenerationTaskType::Collision:
+		bHasRelevantSource = bCameraRequiresCollision;
+		break;
+
+	default:
+		return BestPriority;
+	}
+
+	if (bHasRelevantSource)
+	{
+		BestPriority = FTerrainGenerationPriority(CameraStreamingPriority, CameraDistanceSquared);
+	}
+
+	for (const auto& Pair : StreamingSources)
+	{
+		const FTerrainStreamingSource& Source = Pair.Value;
+
+		switch (TaskType)
+		{
+		case ETerrainGenerationTaskType::Noise:
+			break;
+
+		case ETerrainGenerationTaskType::Mesh:
+			if (!Source.bRequiresVisual)
+			{
+				continue;
+			}
+			break;
+
+		case ETerrainGenerationTaskType::Collision:
+			if (!Source.bRequiresCollision)
+			{
+				continue;
+			}
+			break;
+
+		default:
+			continue;
+		}
+
+		const FVector2D SourcePosition(Source.WorldLocation.X, Source.WorldLocation.Y);
+		const double SourceDistanceSquared = ChunkBounds.ComputeSquaredDistanceToPoint(SourcePosition);
+
+		if (Source.Radius == 0.f)
+		{
+			if (ChunkCoord != GetChunkCoordinate(Source.WorldLocation))
+			{
+				continue;
+			}
+		}
+		else if (SourceDistanceSquared > FMath::Square(static_cast<double>(Source.Radius)))
+		{
+			continue;
+		}
+
+		const FTerrainGenerationPriority SourcePriority(Source.Priority, SourceDistanceSquared);
+
+		if (!bHasRelevantSource || SourcePriority.IsHigherPriorityThan(BestPriority))
+		{
+			BestPriority = SourcePriority;
+			bHasRelevantSource = true;
+		}
+	}
+
+	return BestPriority;
+}
+
+void ATerrainManager::AddStreamingRequirements(const FVector& WorldLocation, float Radius, bool bRequiresVisual, bool bRequiresCollision, int32 VisualLOD)
+{
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+
+	if (!FMath::IsFinite(ChunkWorldSize) || ChunkWorldSize <= 0.0 || !FMath::IsFinite(Radius) || Radius < 0.f || WorldLocation.ContainsNaN())
+	{
+		return;
+	}
+
+	if (Radius == 0.f)
+	{
+		FChunkStreamingRequirements& Requirements = StreamingRequirements.FindOrAdd(GetChunkCoordinate(WorldLocation));
+
+		Requirements.AddSource(bRequiresVisual, bRequiresCollision, VisualLOD);
+
+		return;
+	}
+
+	const FVector2D Center(WorldLocation.X, WorldLocation.Y);
+	const double HalfSize = ChunkWorldSize * 0.5;
+	const double RadiusSquared = FMath::Square(static_cast<double>(Radius));
+
+	const int32 MinX = FMath::CeilToInt((Center.X - Radius - HalfSize) / ChunkWorldSize);
+	const int32 MaxX = FMath::FloorToInt((Center.X + Radius + HalfSize) / ChunkWorldSize);
+	const int32 MinY = FMath::CeilToInt((Center.Y - Radius - HalfSize) / ChunkWorldSize);
+	const int32 MaxY = FMath::FloorToInt((Center.Y + Radius + HalfSize) / ChunkWorldSize);
+
+	const FVector2D ChunkExtent(HalfSize, HalfSize);
+
+	for (int32 Y = MinY; Y <= MaxY; Y++)
+	{
+		for (int32 X = MinX; X <= MaxX; X++)
+		{
+			const FIntPoint ChunkCoord(X, Y);
+			const FVector2D ChunkCenter(X * ChunkWorldSize, Y * ChunkWorldSize);
+			const FBox2D ChunkBounds(ChunkCenter - ChunkExtent, ChunkCenter + ChunkExtent);
+
+			if (ChunkBounds.ComputeSquaredDistanceToPoint(Center) > RadiusSquared)
+			{
+				continue;
+			}
+
+			FChunkStreamingRequirements& Requirements = StreamingRequirements.FindOrAdd(ChunkCoord);
+
+			Requirements.AddSource(bRequiresVisual, bRequiresCollision, VisualLOD);
+		}
+	}
+}
+
+void ATerrainManager::UpdateStreamingRequirements()
+{
+	StreamingRequirements.Reset();
+
+	for (const auto& Pair : StreamingSources)
+	{
+		const FTerrainStreamingSource& Source = Pair.Value;
+
+		AddStreamingRequirements(
+			Source.WorldLocation,
+			Source.Radius,
+			Source.bRequiresVisual,
+			Source.bRequiresCollision,
+			Source.VisualLOD);
+	}
+}
+
+void ATerrainManager::InitializeGenerationScheduler()
+{
+	if (GenerationScheduler.IsValid())
+	{
+		return;
+	}
+
+	GenerationScheduler = MakeShared<FTerrainGenerationScheduler, ESPMode::ThreadSafe>();
+
+	const TWeakObjectPtr<ATerrainManager> WeakThis(this);
+
+	GenerationScheduler->SetPriorityProvider(
+		[WeakThis](const FIntPoint& ChunkCoord, ETerrainGenerationTaskType TaskType)
+		{
+			const ATerrainManager* Manager = WeakThis.Get();
+
+			if (!IsValid(Manager))
+			{
+				return FTerrainGenerationPriority();
+			}
+
+			return Manager->CalculateGenerationPriority(ChunkCoord, TaskType);
+		});
+}
+
+FBox2D ATerrainManager::GetChunkBounds(const FIntPoint& ChunkCoord) const
+{
+	const double ChunkWorldSize = ChunkGenerationParameters.GetChunkWorldSize();
+	const double HalfSize = ChunkWorldSize * 0.5;
+
+	const FVector2D Center(ChunkCoord.X * ChunkWorldSize, ChunkCoord.Y * ChunkWorldSize);
+	const FVector2D Extent(HalfSize, HalfSize);
+
+	return FBox2D(Center - Extent, Center + Extent);
+}
+
+void ATerrainManager::CleanupInvalidStreamingSources()
+{
+	for (auto It = StreamingSourceOwners.CreateIterator(); It; ++It)
+	{
+		const AActor* SourceOwner = It.Value().Get();
+
+		if (IsValid(SourceOwner) && !SourceOwner->IsActorBeingDestroyed() && SourceOwner->GetWorld() == GetWorld())
+		{
+			continue;
+		}
+
+		StreamingSources.Remove(It.Key());
+
+		It.RemoveCurrent();
+	}
 }

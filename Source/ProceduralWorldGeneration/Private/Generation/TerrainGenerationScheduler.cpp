@@ -4,7 +4,7 @@
 #include "CoreGlobals.h"
 #include "HAL/PlatformTime.h"
 
-void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, TFunction<bool()> IsRequestValid, FGetPriority GetPriority, FStartTask StartTask)
+void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask)
 {
 	check(IsInGameThread());
 
@@ -13,8 +13,9 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, TFunc
 	check(Index >= 0 && Index < TaskTypeCount);
 
 	FQueuedTask Task;
+
+	Task.ChunkCoord = ChunkCoord;
 	Task.IsRequestValid = MoveTemp(IsRequestValid);
-	Task.GetPriority = MoveTemp(GetPriority);
 	Task.StartTask = MoveTemp(StartTask);
 
 	Queues[Index].Add(MoveTemp(Task));
@@ -46,13 +47,6 @@ void FTerrainGenerationScheduler::EnqueueCompletedResult(FApplyResult ApplyResul
 	CompletedResults.Add(MoveTemp(Task));
 }
 
-void FTerrainGenerationScheduler::SetViewerPosition(const FVector2D& InViewerPosition)
-{
-	check(IsInGameThread());
-
-	ViewerPosition = InViewerPosition;
-}
-
 void FTerrainGenerationScheduler::SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit)
 {
 	check(IsInGameThread());
@@ -72,10 +66,11 @@ void FTerrainGenerationScheduler::SetSubmissionBudget(int32 MaxSubmissions, doub
 	bSubmissionBudgetEnabled = bEnabled;
 }
 
-int32 FTerrainGenerationScheduler::FindHighestPriorityTask(const TArray<FQueuedTask>& Queue) const
+int32 FTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTaskType Type, const TArray<FQueuedTask>& Queue) const
 {
 	int32 BestIndex = INDEX_NONE;
-	double BestPriority = TNumericLimits<double>::Max();
+
+	FTerrainGenerationPriority BestPriority;
 
 	for (int32 Index = 0; Index < Queue.Num(); Index++)
 	{
@@ -86,14 +81,16 @@ int32 FTerrainGenerationScheduler::FindHighestPriorityTask(const TArray<FQueuedT
 			continue;
 		}
 
-		const double Priority = Task.GetPriority ? Task.GetPriority(ViewerPosition) : 0.0;
+		const FTerrainGenerationPriority Priority = PriorityProvider
+			? PriorityProvider(Task.ChunkCoord, Type)
+			: FTerrainGenerationPriority();
 
-		if (!FMath::IsFinite(Priority))
+		if (!FMath::IsFinite(Priority.DistanceSquared))
 		{
 			continue;
 		}
 
-		if (BestIndex == INDEX_NONE || Priority < BestPriority)
+		if (BestIndex == INDEX_NONE || Priority.IsHigherPriorityThan(BestPriority))
 		{
 			BestIndex = Index;
 			BestPriority = Priority;
@@ -184,7 +181,7 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 
 	while (ActiveTasks[Index] < MaxConcurrentTasks[Index] && !Queue.IsEmpty())
 	{
-		const int32 TaskIndex = FindHighestPriorityTask(Queue);
+		const int32 TaskIndex = FindHighestPriorityTask(Type, Queue);
 
 		if (TaskIndex == INDEX_NONE)
 		{
@@ -261,4 +258,11 @@ int32 FTerrainGenerationScheduler::GetActiveTaskCount(ETerrainGenerationTaskType
 int32 FTerrainGenerationScheduler::GetCompletedResultCount() const
 {
 	return CompletedResults.Num();
+}
+
+void FTerrainGenerationScheduler::SetPriorityProvider(FPriorityProvider InPriorityProvider)
+{
+	check(IsInGameThread());
+
+	PriorityProvider = MoveTemp(InPriorityProvider);
 }

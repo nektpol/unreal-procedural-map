@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Templates/SharedPointer.h"
 #include "Templates/Function.h"
+#include "TerrainGenerationPriority.h"
 
 enum class ETerrainGenerationTaskType : uint8
 {
@@ -19,13 +20,14 @@ class PROCEDURALWORLDGENERATION_API FTerrainGenerationScheduler : public TShared
 public:
 	using FCompletion = TFunction<void()>;
 	using FStartTask = TFunction<void(FCompletion)>;
-	using FGetPriority = TFunction<double(const FVector2D&)>;
 	using FApplyResult = TFunction<void()>;
 
-	void Enqueue(ETerrainGenerationTaskType Type, TFunction<bool()> IsRequestValid, FGetPriority GetPriority, FStartTask StartTask);
+	using FPriorityProvider = TFunction<FTerrainGenerationPriority(const FIntPoint&, ETerrainGenerationTaskType)>;
+
+	void Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask);
 	void EnqueueCompletedResult(FApplyResult ApplyResult, FCompletion Completion);
 
-	void SetViewerPosition(const FVector2D& InViewerPosition);
+	void SetPriorityProvider(FPriorityProvider InPriorityProvider);
 	void SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit);
 	void SetSubmissionBudget(int32 MaxSubmissions, double TimeBudgetMs, bool bEnabled);
 
@@ -40,8 +42,9 @@ public:
 private:
 	struct FQueuedTask
 	{
+		FIntPoint ChunkCoord = FIntPoint::ZeroValue;
+
 		TFunction<bool()> IsRequestValid;
-		FGetPriority GetPriority;
 		FStartTask StartTask;
 	};
 
@@ -56,6 +59,8 @@ private:
 	TArray<FQueuedTask> Queues[TaskTypeCount];
 	TArray<FCompletedTask> CompletedResults;
 
+	FPriorityProvider PriorityProvider;
+
 	int32 ActiveTasks[TaskTypeCount] = {};
 	int32 MaxConcurrentTasks[TaskTypeCount] = {4, 4, 2};
 
@@ -68,10 +73,8 @@ private:
 
 	uint64 LastSubmissionFrame = MAX_uint64;
 
-	FVector2D ViewerPosition = FVector2D::ZeroVector;
-
 	void ProcessQueue(ETerrainGenerationTaskType Type);
 	void OnTaskCompleted(ETerrainGenerationTaskType Type);
 
-	int32 FindHighestPriorityTask(const TArray<FQueuedTask>& Queue) const;
+	int32 FindHighestPriorityTask(ETerrainGenerationTaskType Type, const TArray<FQueuedTask>& Queue) const;
 };
