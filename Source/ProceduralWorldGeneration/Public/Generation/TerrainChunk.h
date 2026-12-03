@@ -68,6 +68,9 @@ public:
 	bool IsCollisionRequested() const {return bCollisionDataRequested;}
 	bool IsCollisionRequired() const {return bCollisionRequired;}
 	
+	void SetDebugTint(const FLinearColor& Color, float Strength);
+	void ClearDebugTint();
+	
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	

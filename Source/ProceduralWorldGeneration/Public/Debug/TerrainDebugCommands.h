@@ -25,4 +25,8 @@ private:
 	static void ExecuteFloatCommand(const TArray<FString>& Args, UWorld* World, float FTerrainDebugSettings::* Property, float MinValue);
 
 	static void ApplyToDebugSettings(UWorld* World, TFunctionRef<void(FTerrainDebugSettings&)> Modifier);
+	
+	static void RegisterColorModeCommand();
+
+	static void ExecuteColorModeCommand(const TArray<FString>& Args, UWorld* World);
 };

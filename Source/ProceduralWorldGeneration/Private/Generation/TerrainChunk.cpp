@@ -11,6 +11,7 @@
 #include "Terrain/TerrainPalette.h"
 #include "Terrain/TerrainCoordinateUtility.h"
 #include "Terrain/TerrainTypeEvaluator.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 
 ATerrainChunk::ATerrainChunk()
@@ -118,6 +119,8 @@ void ATerrainChunk::GenerateNoiseMap()
 void ATerrainChunk::ResetChunk()
 {
 	InvalidateGenerationRequests();
+
+	ClearDebugTint();
 
 	SetChunkVisible(false);
 
@@ -903,4 +906,41 @@ bool ATerrainChunk::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, 
 		NoiseValue,
 		GenerationParameters.TerrainPalette->TerrainTypes,
 		OutTerrainType);
+}
+
+void ATerrainChunk::SetDebugTint(const FLinearColor& Color, float Strength)
+{
+	if (!IsValid(TerrainMesh))
+	{
+		return;
+	}
+
+	UMaterialInstanceDynamic* MaterialInstance =
+		Cast<UMaterialInstanceDynamic>(TerrainMesh->GetMaterial(0));
+
+	if (!IsValid(MaterialInstance))
+	{
+		return;
+	}
+
+	const float ValidStrength = FMath::Clamp(Strength, 0.f, 1.f);
+
+	MaterialInstance->SetVectorParameterValue(TEXT("DebugTintColor"), Color);
+
+	MaterialInstance->SetScalarParameterValue(TEXT("DebugTintStrength"), ValidStrength);
+}
+
+void ATerrainChunk::ClearDebugTint()
+{
+	SetDebugTint(FLinearColor::White, 0.f);
+
+	if (IsValid(TerrainMaterialInstance))
+	{
+		TerrainMaterialInstance->SetScalarParameterValue(TEXT("DebugTintStrength"), 0.f);
+	}
+
+	if (IsValid(NoiseMapMaterialInstance))
+	{
+		NoiseMapMaterialInstance->SetScalarParameterValue(TEXT("DebugTintStrength"), 0.f);
+	}
 }

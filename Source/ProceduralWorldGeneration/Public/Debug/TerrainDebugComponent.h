@@ -6,9 +6,12 @@
 #include "Components/ActorComponent.h"
 #include "Debug/TerrainDebugSettings.h"
 #include "Debug/TerrainDebugSnapshot.h"
+#include "Debug/TerrainDebugGenerationState.h"
 #include "TerrainDebugComponent.generated.h"
 
 class ATerrainManager;
+class ATerrainChunk;
+class UTextRenderComponent;
 
 UCLASS(ClassGroup = (Terrain), meta = (BlueprintSpawnableComponent))
 class PROCEDURALWORLDGENERATION_API UTerrainDebugComponent : public UActorComponent
@@ -61,7 +64,42 @@ private:
 
 	void DrawChunks() const;
 
-	void DrawChunkBounds(const FTerrainDebugChunkData& ChunkData, const FColor& Color) const;
+	void DrawChunkBounds(const FTerrainDebugChunkData& ChunkData, const FColor& Color, const TSet<FIntPoint>& DrawnCoordinates) const;
+	
+	ETerrainDebugGenerationState GetChunkGenerationState(const FTerrainDebugChunkData& ChunkData) const;
 
-	void DrawChunkCoordinates(const FTerrainDebugChunkData& ChunkData) const;
+	FColor GetChunkVisibilityColor(const FTerrainDebugChunkData& ChunkData) const;
+
+	FColor GetChunkLODColor(const FTerrainDebugChunkData& ChunkData) const;
+
+	FColor GetChunkGenerationColor(const FTerrainDebugChunkData& ChunkData) const;
+
+	FString GetChunkGenerationStateText(const FTerrainDebugChunkData& ChunkData) const;
+
+	FString FormatLOD(int32 LOD) const;
+
+	FString BuildChunkDebugLabel(const FTerrainDebugChunkData& ChunkData) const;
+	
+	const FTerrainDebugChunkData* FindViewerChunk() const;
+
+	uint64 GetScreenMessageKey(uint32 MessageIndex) const;
+
+	void DrawCurrentChunkInformation() const;
+
+	void ClearScreenMessages() const;
+	
+	TSet<TWeakObjectPtr<ATerrainChunk>> TintedChunks;
+
+	void UpdateSurfaceTint();
+
+	void ClearSurfaceTint();
+	
+	UPROPERTY(Transient)
+	TMap<FIntPoint, TObjectPtr<UTextRenderComponent>> ChunkLabels;
+
+	void UpdateChunkLabels();
+
+	void ClearChunkLabels();
+
+	void UpdateChunkLabel(const FTerrainDebugChunkData& ChunkData);
 };
