@@ -459,6 +459,7 @@ FText SPWGMonitor::GetContentText() const
 	Text += BuildTerrainStatisticsText() + TEXT("\n");
 	Text += BuildMemoryStatisticsText() + TEXT("\n");
 	Text += BuildAsyncMemoryStatisticsText() + TEXT("\n");
+	Text += BuildRequestStatisticsText() + TEXT("\n");
 	Text += BuildProfilingStatisticsText();
 	return FText::FromString(Text);
 }
@@ -664,7 +665,7 @@ FString SPWGMonitor::BuildMemoryStatisticsText() const
 		TEXT("Scheduler containers: %.3f MiB\n"),
 		ToMiB(Snapshot.SchedulerContainerBytes));
 	Text += FString::Printf(
-		TEXT("Profiler arrays: %.3f MiB\n\n"),
+		TEXT("Profiler and request history arrays: %.3f MiB\n\n"),
 		ToMiB(Snapshot.ProfilerAllocatedBytes));
 	Text += TEXT("TEXTURE ESTIMATES\n\n");
 	Text += FString::Printf(
@@ -789,5 +790,55 @@ FString SPWGMonitor::BuildAsyncMemoryStatisticsText() const
 	return Text;
 }
 
+
+
+FString SPWGMonitor::BuildRequestStatisticsText() const
+{
+	FString Text = TEXT("GENERATION REQUEST OUTCOMES\n\n");
+
+	if (!MonitorSession.IsValid() || !MonitorSession->HasValidRequestSnapshot())
+	{
+		return Text + TEXT("No request tracking data available.\n");
+	}
+
+	const FTerrainRequestSnapshot& Requests = MonitorSession->GetRequestSnapshot();
+
+	auto AppendType = [&Text, &Requests](const TCHAR* Name, ETerrainGenerationTaskType Type)
+	{
+		const FTerrainRequestStatistics& Stats = Requests.GetStatistics(Type);
+		const uint64 Applied = Stats.GetOutcomeCount(ETerrainRequestOutcome::Applied);
+		const double FinalizedGenerationMs = Stats.AppliedGenerationMs + Stats.DiscardedGenerationMs;
+		const double ApplicationRate = Stats.Terminal > 0 ? 100.0 * static_cast<double>(Applied) / static_cast<double>(Stats.Terminal) : 0.0;
+		const double DiscardedTimeRate = FinalizedGenerationMs > 0.0 ? 100.0 * Stats.DiscardedGenerationMs / FinalizedGenerationMs : 0.0;
+
+		Text += FString::Printf(TEXT("%s\n"), Name);
+		Text += FString::Printf(TEXT("  Enqueued: %llu | Dispatched: %llu\n"), static_cast<unsigned long long>(Stats.Enqueued), static_cast<unsigned long long>(Stats.Dispatched));
+		Text += FString::Printf(TEXT("  Worker completed: %llu | Delivered: %llu\n"), static_cast<unsigned long long>(Stats.WorkerCompleted), static_cast<unsigned long long>(Stats.Delivered));
+		Text += FString::Printf(TEXT("  Terminal: %llu | Outstanding: %llu\n"), static_cast<unsigned long long>(Stats.Terminal), static_cast<unsigned long long>(Stats.Outstanding));
+
+		for (int32 Index = static_cast<int32>(ETerrainRequestOutcome::Applied); Index < static_cast<int32>(ETerrainRequestOutcome::Count); ++Index)
+		{
+			const ETerrainRequestOutcome Outcome = static_cast<ETerrainRequestOutcome>(Index);
+			Text += FString::Printf(TEXT("    %s: %llu\n"), GetTerrainRequestOutcomeName(Outcome), static_cast<unsigned long long>(Stats.GetOutcomeCount(Outcome)));
+		}
+
+		Text += FString::Printf(TEXT("  Terminal before dispatch: %llu\n"), static_cast<unsigned long long>(Stats.TerminalWithoutDispatch));
+		Text += FString::Printf(TEXT("  Discarded after generation: %llu\n"), static_cast<unsigned long long>(Stats.DiscardedAfterGeneration));
+		Text += FString::Printf(TEXT("  Applied / terminal: %.2f%%\n"), ApplicationRate);
+		Text += FString::Printf(TEXT("  All completed worker generation: %.3f ms\n"), Stats.TotalWorkerGenerationMs);
+		Text += FString::Printf(TEXT("  Applied generation: %.3f ms | Discarded generation: %.3f ms\n"), Stats.AppliedGenerationMs, Stats.DiscardedGenerationMs);
+		Text += FString::Printf(TEXT("  Discarded share of finalized generation time: %.2f%%\n"), DiscardedTimeRate);
+		Text += FString::Printf(TEXT("  Average terminal latency: %.3f ms | Max: %.3f ms\n"), Stats.GetAverageTerminalLatencyMs(), Stats.MaxTerminalLatencyMs);
+		Text += FString::Printf(TEXT("  Average applied latency: %.3f ms\n\n"), Stats.GetAverageAppliedLatencyMs());
+	};
+
+	AppendType(TEXT("Noise requests"), ETerrainGenerationTaskType::Noise);
+	AppendType(TEXT("Visual mesh requests"), ETerrainGenerationTaskType::Mesh);
+	AppendType(TEXT("Collision requests"), ETerrainGenerationTaskType::Collision);
+
+	Text += FString::Printf(TEXT("Terminal records: %llu | Stored: %d | Not retained: %llu\n"), static_cast<unsigned long long>(Requests.TotalTerminalRecords), Requests.StoredRecords, static_cast<unsigned long long>(Requests.OverwrittenRecords));
+	Text += TEXT("Requests are attributed at enqueue. Outstanding requests at stop are not classified as discarded.\n");
+	return Text;
+}
 
 #undef LOCTEXT_NAMESPACE

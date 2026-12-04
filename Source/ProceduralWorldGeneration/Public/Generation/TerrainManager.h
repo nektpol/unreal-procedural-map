@@ -118,6 +118,7 @@ public:
 	UTerrainDebugComponent* GetTerrainDebugComponent() const {return TerrainDebugComponent.Get();}
 	
 	FTerrainProfilerPtr GetTerrainProfiler() const;
+	FTerrainRequestTrackerPtr GetTerrainRequestTracker() const;
 	void StartProfiling();
 	void StopProfiling();
 	void ResetProfiling();
@@ -247,6 +248,7 @@ private:
 	FChunkGenerationParameters GetChunkGenerationParameters(const FIntPoint& ChunkCoord) const;
 	
 	FTerrainProfilerPtr TerrainProfiler;
+	FTerrainRequestTrackerPtr TerrainRequestTracker;
 
 	UPROPERTY(EditAnywhere, Category = "Terrain|Profiling")
 	bool bProfileOnBeginPlay = false;

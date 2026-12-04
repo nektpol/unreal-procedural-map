@@ -55,6 +55,12 @@ void FTerrainGenerationScheduler::SetProfiler(const FTerrainProfilerPtr& InProfi
 	Profiler = InProfiler;
 }
 
+void FTerrainGenerationScheduler::SetRequestTracker(const FTerrainRequestTrackerPtr& InTracker)
+{
+	check(IsInGameThread());
+	RequestTracker = InTracker;
+}
+
 void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask, int32 LOD)
 {
 	check(IsInGameThread());
@@ -88,6 +94,11 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const
 			Task.ProfilingContext.RecordingToken = Token;
 
 			Task.EnqueueTimeSeconds = FPlatformTime::Seconds();
+
+			if (RequestTracker.IsValid())
+			{
+				Task.ProfilingContext.RequestTicket = RequestTracker->RegisterRequest(Type, Task.ProfilingContext.RequestID, ChunkCoord, LOD);
+			}
 		}
 	}
 
@@ -100,6 +111,8 @@ void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskT
 
 	if (!IsRequestValid || !IsRequestValid())
 	{
+		ProfilingContext.FinishRequest(ETerrainRequestOutcome::InvalidatedAfterDispatch);
+
 		if (Completion)
 		{
 			Completion();
@@ -277,6 +290,11 @@ void FTerrainGenerationScheduler::ProcessCompletedResults()
 
 			++ProcessedResults;
 		}
+		else
+		{
+			Task.ProfilingContext.FinishRequest(
+				Task.ApplyResult ? ETerrainRequestOutcome::InvalidatedAfterDispatch : ETerrainRequestOutcome::Abandoned);
+		}
 
 		if (Task.Completion)
 		{
@@ -293,7 +311,12 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 
 	Queue.RemoveAll([](const FQueuedTask& Task)
 	{
-		return !Task.IsRequestValid || !Task.IsRequestValid();
+		const bool bInvalid = !Task.IsRequestValid || !Task.IsRequestValid();
+		if (bInvalid)
+		{
+			Task.ProfilingContext.FinishRequest(ETerrainRequestOutcome::CancelledPending);
+		}
+		return bInvalid;
 	});
 
 	while (ActiveTasks[Index] < MaxConcurrentTasks[Index] && !Queue.IsEmpty())
@@ -316,6 +339,13 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 		if (Task.ProfilingContext.IsValid())
 		{
 			Task.ProfilingContext.RecordDuration(GetQueueWaitOperation(Type), Task.EnqueueTimeSeconds, FPlatformTime::Seconds());
+		}
+
+		if (!Task.StartTask)
+		{
+			Task.ProfilingContext.FinishRequest(ETerrainRequestOutcome::Abandoned);
+			OnTaskCompleted(Type);
+			continue;
 		}
 
 		Task.StartTask([WeakThis, Type]()
@@ -351,6 +381,10 @@ void FTerrainGenerationScheduler::ClearPendingTasks()
 
 	for (int32 Index = 0; Index < TaskTypeCount; Index++)
 	{
+		for (const FQueuedTask& Task : Queues[Index])
+		{
+			Task.ProfilingContext.FinishRequest(ETerrainRequestOutcome::CancelledPending);
+		}
 		Queues[Index].Reset();
 	}
 
@@ -360,6 +394,7 @@ void FTerrainGenerationScheduler::ClearPendingTasks()
 
 	for (FCompletedTask& Task : ResultsToDiscard)
 	{
+		Task.ProfilingContext.FinishRequest(ETerrainRequestOutcome::CancelledCompleted);
 		if (Task.Completion)
 		{
 			Task.Completion();
@@ -463,6 +498,8 @@ void FTerrainGenerationScheduler::DiscardInvalidCompletedResults()
 			continue;
 		}
 
+		Task.ProfilingContext.FinishRequest(ETerrainRequestOutcome::InvalidatedAfterDispatch);
+
 		if (Task.Completion)
 		{
 			DiscardedCompletions.Add(MoveTemp(Task.Completion));
@@ -483,25 +520,21 @@ void FTerrainGenerationScheduler::ApplyProfiledResult(ETerrainGenerationTaskType
 
 	if (!ApplyResult)
 	{
+		ProfilingContext.FinishRequest(ETerrainRequestOutcome::Abandoned);
 		return;
 	}
 
-	if (!ProfilingContext.IsValid())
+	const bool bMeasure = ProfilingContext.IsValid();
+	const double StartTime = bMeasure ? FPlatformTime::Seconds() : 0.0;
+
+	const ETerrainRequestOutcome Outcome = ApplyResult();
+
+	if (bMeasure)
 	{
-		ApplyResult();
-
-		return;
+		ProfilingContext.RecordDuration(GetSubmissionOperation(Type), StartTime, FPlatformTime::Seconds());
 	}
 
-	const ETerrainProfilingOperation Operation = GetSubmissionOperation(Type);
-
-	const double StartTime = FPlatformTime::Seconds();
-
-	ApplyResult();
-
-	const double EndTime = FPlatformTime::Seconds();
-
-	ProfilingContext.RecordDuration(Operation, StartTime, EndTime);
+	ProfilingContext.FinishRequest(Outcome);
 }
 
 FTerrainAsyncMemoryTrackerPtr FTerrainGenerationScheduler::GetMemoryTracker() const

@@ -159,6 +159,7 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 		Manager->StartProfiling();
 	}
 	RecordingProfiler = Manager->GetTerrainProfiler();
+	RecordingRequestTracker = Manager->GetTerrainRequestTracker();
 	SessionState = EPWGMonitorSessionState::Running;
 	bPendingAutomaticPIE = false;
 	FrameProfiler.StartRecording();
@@ -196,6 +197,15 @@ void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
 		RecordingProfiler->BuildSnapshot(ProfilingSnapshot);
 		bHasValidProfilingSnapshot = !ProfilingSnapshot.OperationStatistics.IsEmpty();
 	}
+	if (RecordingRequestTracker.IsValid())
+	{
+		RecordingRequestTracker->BuildSnapshot(RequestSnapshot, &CompletedRecording.RecentRequestRecords);
+		bHasValidRequestSnapshot = true;
+	}
+	CompletedRecording.RequestSnapshot = RequestSnapshot;
+	CompletedRecording.bHasRequestSnapshot = bHasValidRequestSnapshot;
+	RecordingRequestTracker.Reset();
+
 	RecordingInfo.EndTimeSeconds = FPlatformTime::Seconds();
 	RecordingInfo.EndDateTime = FDateTime::UtcNow();
 	RecordingInfo.EndReason = Reason;
@@ -406,6 +416,11 @@ void FPWGMonitorSession::RefreshSnapshot()
 		return;
 	}
 	const ATerrainManager* Manager = SelectedManager->Manager.Get();
+	if (RecordingRequestTracker.IsValid())
+	{
+		RecordingRequestTracker->BuildSnapshot(RequestSnapshot);
+		bHasValidRequestSnapshot = true;
+	}
 	Manager->BuildDebugSnapshot(Snapshot);
 	bHasValidSnapshot = true;
 	RefreshMemorySnapshot();
@@ -431,6 +446,9 @@ void FPWGMonitorSession::InvalidateSnapshot()
 	}
 
 	bHasValidProfilingSnapshot = false;
+
+	RequestSnapshot = FTerrainRequestSnapshot();
+	bHasValidRequestSnapshot = false;
 
 	InvalidateMemorySnapshot();
 }
@@ -714,4 +732,14 @@ void FPWGMonitorSession::TryStartAutomaticPIE()
 		}
 	}
 	OnSelectionOptionsChanged.Broadcast();
+}
+
+bool FPWGMonitorSession::HasValidRequestSnapshot() const
+{
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.bHasRequestSnapshot : bHasValidRequestSnapshot;
+}
+
+const FTerrainRequestSnapshot& FPWGMonitorSession::GetRequestSnapshot() const
+{
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.RequestSnapshot : RequestSnapshot;
 }

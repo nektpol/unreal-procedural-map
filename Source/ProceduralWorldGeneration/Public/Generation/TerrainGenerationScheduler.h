@@ -8,26 +8,19 @@
 #include "TerrainGenerationPriority.h"
 #include "Profiling/TerrainProfilingContext.h"
 
-enum class ETerrainGenerationTaskType : uint8
-{
-	Noise,
-	Mesh,
-	Collision,
-	Count
-};
-
 class PROCEDURALWORLDGENERATION_API FTerrainGenerationScheduler : public TSharedFromThis<FTerrainGenerationScheduler, ESPMode::ThreadSafe>
 {
 public:
 	using FCompletion = TFunction<void()>;
 	using FStartTask = TFunction<void(FCompletion, FTerrainProfilingContext)>;
-	using FApplyResult = TFunction<void()>;
+	using FApplyResult = TFunction<ETerrainRequestOutcome()>;
 
 	using FPriorityProvider = TFunction<FTerrainGenerationPriority(const FIntPoint&, ETerrainGenerationTaskType)>;
 
 	void Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask, int32 LOD = INDEX_NONE);
 	void EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
 	void SetProfiler(const FTerrainProfilerPtr& InProfiler);
+	void SetRequestTracker(const FTerrainRequestTrackerPtr& InTracker);
 	void SetPriorityProvider(FPriorityProvider InPriorityProvider);
 	void SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit);
 	void SetSubmissionBudget(int32 MaxSubmissions, double TimeBudgetMs, bool bEnabled);
@@ -80,6 +73,7 @@ private:
 
 	FPriorityProvider PriorityProvider;
 	FTerrainProfilerPtr Profiler;
+	FTerrainRequestTrackerPtr RequestTracker;
 	uint64 NextProfilingRequestID = 0;
 
 	int32 ActiveTasks[TaskTypeCount] = {};

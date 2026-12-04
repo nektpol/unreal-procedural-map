@@ -572,11 +572,13 @@ void ATerrainChunk::RequestNoiseMap()
 						ETerrainGenerationTaskType::Noise,
 						WeakThis,
 						RequestID,
-						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable
+						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
-							TargetChunk.OnNoiseMapReceived(Payload->TakeData());
+							const ETerrainRequestOutcome Outcome = TargetChunk.OnNoiseMapReceived(Payload->TakeData());
 
 							Payload.Reset();
+
+							return Outcome;
 						},
 						MoveTemp(Completion),
 						ProfilingContext);
@@ -585,13 +587,13 @@ void ATerrainChunk::RequestNoiseMap()
 		});
 }
 
-void ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
+ETerrainRequestOutcome ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
 {
 	bNoiseMapRequested = false;
 
 	if (!InNoiseMap.IsValid())
 	{
-		return;
+		return ETerrainRequestOutcome::InvalidGeneratedData;
 	}
 
 	NoiseMap = MoveTemp(InNoiseMap);
@@ -602,6 +604,8 @@ void ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
 	{
 		RequestCollisionData();
 	}
+
+	return ETerrainRequestOutcome::Applied;
 }
 
 void ATerrainChunk::RequestMeshData()
@@ -621,6 +625,7 @@ void ATerrainChunk::RequestMeshData()
 			{
 				Chunk.RequestedLOD = INDEX_NONE;
 
+				ProfilingContext.FinishRequest(ETerrainRequestOutcome::NoLongerRequired);
 				Completion();
 				return;
 			}
@@ -643,11 +648,13 @@ void ATerrainChunk::RequestMeshData()
 						ETerrainGenerationTaskType::Mesh,
 						WeakThis,
 						RequestID,
-						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable
+						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
-							TargetChunk.OnMeshDataReceived(Payload->GetData());
+							const ETerrainRequestOutcome Outcome = TargetChunk.OnMeshDataReceived(Payload->GetData());
 
 							Payload.Reset();
+
+							return Outcome;
 						},
 						MoveTemp(Completion),
 						ProfilingContext);
@@ -663,26 +670,26 @@ void ATerrainChunk::RequestMeshData()
 	}
 }
 
-void ATerrainChunk::OnMeshDataReceived(const FTerrainMeshData& MeshData)
+ETerrainRequestOutcome ATerrainChunk::OnMeshDataReceived(const FTerrainMeshData& MeshData)
 {
 	const int32 CompletedLOD = RequestedLOD;
 	RequestedLOD = INDEX_NONE;
 
 	if (!IsValid(TerrainMesh))
 	{
-		return;
+		return ETerrainRequestOutcome::TargetUnavailable;
 	}
 
 	if (CompletedLOD != DesiredLOD)
 	{
 		RequestMeshData();
 
-		return;
+		return ETerrainRequestOutcome::OutdatedLOD;
 	}
 
 	if (MeshData.GetVertices().IsEmpty() || MeshData.GetTriangles().IsEmpty())
 	{
-		return;
+		return ETerrainRequestOutcome::InvalidGeneratedData;
 	}
 
 	{
@@ -702,6 +709,8 @@ void ATerrainChunk::OnMeshDataReceived(const FTerrainMeshData& MeshData)
 	CurrentLOD = CompletedLOD;
 
 	ApplyColoredTextureToMesh();
+
+	return ETerrainRequestOutcome::Applied;
 }
 
 void ATerrainChunk::SetCollisionRequired(bool bRequired)
@@ -754,6 +763,7 @@ void ATerrainChunk::RequestCollisionData()
 			{
 				Chunk.bCollisionDataRequested = false;
 
+				ProfilingContext.FinishRequest(ETerrainRequestOutcome::NoLongerRequired);
 				Completion();
 				return;
 			}
@@ -774,11 +784,13 @@ void ATerrainChunk::RequestCollisionData()
 						ETerrainGenerationTaskType::Collision,
 						WeakThis,
 						RequestID,
-						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable
+						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
-							TargetChunk.OnCollisionDataReceived(Payload->GetData());
+							const ETerrainRequestOutcome Outcome = TargetChunk.OnCollisionDataReceived(Payload->GetData());
 
 							Payload.Reset();
+
+							return Outcome;
 						},
 						MoveTemp(Completion),
 						ProfilingContext);
@@ -789,18 +801,23 @@ void ATerrainChunk::RequestCollisionData()
 		GenerationParameters.CollisionLOD);
 }
 
-void ATerrainChunk::OnCollisionDataReceived(const FTerrainMeshData& MeshData)
+ETerrainRequestOutcome ATerrainChunk::OnCollisionDataReceived(const FTerrainMeshData& MeshData)
 {
 	bCollisionDataRequested = false;
 
-	if (!IsValid(CollisionMesh) || !bCollisionRequired)
+	if (!IsValid(CollisionMesh))
 	{
-		return;
+		return ETerrainRequestOutcome::TargetUnavailable;
+	}
+
+	if (!bCollisionRequired)
+	{
+		return ETerrainRequestOutcome::NoLongerRequired;
 	}
 
 	if (MeshData.GetVertices().IsEmpty() || MeshData.GetTriangles().IsEmpty())
 	{
-		return;
+		return ETerrainRequestOutcome::InvalidGeneratedData;
 	}
 
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
@@ -826,6 +843,8 @@ void ATerrainChunk::OnCollisionDataReceived(const FTerrainMeshData& MeshData)
 	}
 
 	bCollisionMeshGenerated = true;
+
+	return ETerrainRequestOutcome::Applied;
 }
 
 void ATerrainChunk::InvalidateGenerationRequests()
@@ -867,6 +886,7 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 
 			if (!IsValid(Chunk) || Chunk->GenerationID != RequestID)
 			{
+				ProfilingContext.FinishRequest(ETerrainRequestOutcome::CancelledPending);
 				Completion();
 				return;
 			}
@@ -877,7 +897,7 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 	return true;
 }
 
-void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
+void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<ETerrainRequestOutcome(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
 {
 	check(IsInGameThread());
 
@@ -885,6 +905,7 @@ void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Ty
 
 	if (!IsValid(Chunk) || Chunk->GenerationID != RequestID)
 	{
+		ProfilingContext.FinishRequest(ETerrainRequestOutcome::InvalidatedAfterDispatch);
 		Completion();
 		return;
 	}
@@ -893,6 +914,7 @@ void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Ty
 
 	if (!Scheduler.IsValid())
 	{
+		ProfilingContext.FinishRequest(ETerrainRequestOutcome::SchedulerUnavailable);
 		Completion();
 		return;
 	}
@@ -906,16 +928,16 @@ void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Ty
 
 			return IsValid(TargetChunk) && TargetChunk->GenerationID == RequestID;
 		},
-		[WeakChunk, RequestID, ApplyResult = MoveTemp(ApplyResult)]()
+		[WeakChunk, RequestID, ApplyResult = MoveTemp(ApplyResult)]() -> ETerrainRequestOutcome
 		{
 			ATerrainChunk* TargetChunk = WeakChunk.Get();
 
 			if (!IsValid(TargetChunk) || TargetChunk->GenerationID != RequestID)
 			{
-				return;
+				return ETerrainRequestOutcome::InvalidatedAfterDispatch;
 			}
 
-			ApplyResult(*TargetChunk);
+			return ApplyResult ? ApplyResult(*TargetChunk) : ETerrainRequestOutcome::Abandoned;
 		},
 		MoveTemp(Completion), ProfilingContext);
 }

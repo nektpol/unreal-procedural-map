@@ -46,6 +46,8 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 		? FPlatformTime::Seconds()
 		: 0.0;
 
+	ProfilingContext.MarkRequestDispatched();
+
 	Async(EAsyncExecution::ThreadPool,
 		[Width, Height, Parameters, DispatchTime, ProfilingContext, Callback = MoveTemp(Callback)]() mutable
 		{
@@ -57,7 +59,7 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 					FPlatformTime::Seconds());
 			}
 
-			const double GenerationStartTime = ProfilingContext.IsValid()
+			const double GenerationStartTime = (ProfilingContext.IsValid() || ProfilingContext.RequestTicket.IsValid())
 				? FPlatformTime::Seconds()
 				: 0.0;
 
@@ -69,6 +71,8 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 			const double GenerationEndTime = GenerationStartTime > 0.0
 				? FPlatformTime::Seconds()
 				: 0.0;
+
+			ProfilingContext.MarkRequestWorkerCompleted(GenerationStartTime, GenerationEndTime);
 
 			FTerrainTrackedNoiseMapPtr Payload =
 				MakeShared<TTerrainTrackedPayload<FNoiseMap>, ESPMode::ThreadSafe>(
@@ -94,6 +98,8 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 							GenerationEndTime,
 							FPlatformTime::Seconds());
 					}
+
+					ProfilingContext.MarkRequestDelivered();
 
 					if (Callback)
 					{
@@ -137,6 +143,8 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 			InputMemoryCategory,
 			NoiseMap);
 
+	ProfilingContext.MarkRequestDispatched();
+
 	Async(EAsyncExecution::ThreadPool,
 		[InputPayload = MoveTemp(InputPayload), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, ResultMemoryCategory, Callback = MoveTemp(Callback)]() mutable
 		{
@@ -148,7 +156,7 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 					FPlatformTime::Seconds());
 			}
 
-			const double GenerationStartTime = ProfilingContext.IsValid()
+			const double GenerationStartTime = (ProfilingContext.IsValid() || ProfilingContext.RequestTicket.IsValid())
 				? FPlatformTime::Seconds()
 				: 0.0;
 
@@ -162,6 +170,8 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 			const double GenerationEndTime = GenerationStartTime > 0.0
 				? FPlatformTime::Seconds()
 				: 0.0;
+
+			ProfilingContext.MarkRequestWorkerCompleted(GenerationStartTime, GenerationEndTime);
 
 			FTerrainTrackedMeshDataPtr ResultPayload =
 				MakeShared<TTerrainTrackedPayload<FTerrainMeshData>, ESPMode::ThreadSafe>(
@@ -187,6 +197,8 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 							GenerationEndTime,
 							FPlatformTime::Seconds());
 					}
+
+					ProfilingContext.MarkRequestDelivered();
 
 					if (Callback)
 					{

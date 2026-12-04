@@ -10,6 +10,7 @@
 #include "Profiling/TerrainMemoryTypes.h"
 #include "Monitoring/PWGMonitorRecordingTypes.h"
 #include "Profiling/TerrainProfiler.h"
+#include "Profiling/TerrainRequestTracker.h"
 
 class ATerrainManager;
 class UWorld;
@@ -80,6 +81,9 @@ public:
 	DECLARE_MULTICAST_DELEGATE(FOnSelectionOptionsChanged);
 	FOnSelectionOptionsChanged OnSelectionOptionsChanged;
 	
+	bool HasValidRequestSnapshot() const;
+	const FTerrainRequestSnapshot& GetRequestSnapshot() const;
+
 	bool HasValidProfilingSnapshot() const;
 
 	const FTerrainProfilingSnapshot& GetProfilingSnapshot() const;
@@ -118,6 +122,9 @@ private:
 	FPWGMonitorRecordingInfo RecordingInfo;
 	FPWGMonitorCompletedRecording CompletedRecording;
 	FTerrainProfilerPtr RecordingProfiler;
+	FTerrainRequestTrackerPtr RecordingRequestTracker;
+	FTerrainRequestSnapshot RequestSnapshot;
+	bool bHasValidRequestSnapshot = false;
 	FDelegateHandle PreBeginPIEHandle;
 	FDelegateHandle WorldCleanupHandle;
 

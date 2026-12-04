@@ -125,20 +125,20 @@ private:
 	void InitializeMaterials();
 	
 	void RequestNoiseMap();
-	void OnNoiseMapReceived(FNoiseMap InNoiseMap);
+	ETerrainRequestOutcome OnNoiseMapReceived(FNoiseMap InNoiseMap);
 
 	void RequestMeshData();
-	void OnMeshDataReceived(const FTerrainMeshData& MeshData);
+	ETerrainRequestOutcome OnMeshDataReceived(const FTerrainMeshData& MeshData);
 
 	void RequestCollisionData();
-	void OnCollisionDataReceived(const FTerrainMeshData& MeshData);
+	ETerrainRequestOutcome OnCollisionDataReceived(const FTerrainMeshData& MeshData);
 
 	
 	TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
 	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD = INDEX_NONE);
 
-	static void QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
+	static void QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<ETerrainRequestOutcome(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
 
 	static FTerrainMeshMemoryData GetProceduralMeshMemory(UProceduralMeshComponent* MeshComponent);
 

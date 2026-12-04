@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "Debug/TerrainDebugSnapshot.h"
 #include "Profiling/TerrainProfilingTypes.h"
+#include "Profiling/TerrainRequestTypes.h"
 #include "Profiling/TerrainMemoryTypes.h"
 #include "Profiling/PWGFrameProfilingTypes.h"
 
@@ -42,12 +43,15 @@ struct FPWGMonitorCompletedRecording
 	FTerrainDebugSnapshot TerrainSnapshot;
 	FTerrainProfilingSnapshot ProfilingSnapshot;
 	FTerrainMemorySnapshot MemorySnapshot;
+	FTerrainRequestSnapshot RequestSnapshot;
+	TArray<FTerrainRequestRecord> RecentRequestRecords;
 	FPWGFrameProfilingSnapshot FrameSnapshot;
 	uint64 PeakMeasuredMemoryBytes = 0;
 	uint64 PeakEstimatedTextureBytes = 0;
 	bool bHasTerrainSnapshot = false;
 	bool bHasProfilingSnapshot = false;
 	bool bHasMemorySnapshot = false;
+	bool bHasRequestSnapshot = false;
 	bool IsValid() const { return RecordingInfo.IsValid() && RecordingInfo.bCompleted; }
 	void Reset() { *this = FPWGMonitorCompletedRecording(); }
 };

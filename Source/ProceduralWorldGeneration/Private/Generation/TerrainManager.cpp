@@ -64,6 +64,7 @@ void ATerrainManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	StopProfiling();
 	TerrainProfiler.Reset();
+	TerrainRequestTracker.Reset();
 	
 	if (UWorld* World = GetWorld())
 	{
@@ -1165,6 +1166,7 @@ void ATerrainManager::InitializeGenerationScheduler()
 	GenerationScheduler = MakeShared<FTerrainGenerationScheduler, ESPMode::ThreadSafe>();
 
 	GenerationScheduler->SetProfiler(TerrainProfiler);
+	GenerationScheduler->SetRequestTracker(TerrainRequestTracker);
 
 	const TWeakObjectPtr<ATerrainManager> WeakThis(this);
 
@@ -1343,6 +1345,12 @@ FTerrainProfilerPtr ATerrainManager::GetTerrainProfiler() const
 	return TerrainProfiler;
 }
 
+FTerrainRequestTrackerPtr ATerrainManager::GetTerrainRequestTracker() const
+{
+	check(IsInGameThread());
+	return TerrainRequestTracker;
+}
+
 void ATerrainManager::StartProfiling()
 {
 	check(IsInGameThread());
@@ -1352,11 +1360,19 @@ void ATerrainManager::StartProfiling()
 		TerrainProfiler = MakeShared<FTerrainProfiler, ESPMode::ThreadSafe>(ProfilingHistoryCapacity);
 	}
 
+	const uint64 PreviousToken = TerrainProfiler->GetRecordingToken();
 	TerrainProfiler->StartRecording();
+
+	const uint64 CurrentToken = TerrainProfiler->GetRecordingToken();
+	if (CurrentToken != 0 && (CurrentToken != PreviousToken || !TerrainRequestTracker.IsValid()))
+	{
+		TerrainRequestTracker = MakeShared<FTerrainRequestTracker, ESPMode::ThreadSafe>(ProfilingHistoryCapacity);
+	}
 
 	if (GenerationScheduler.IsValid())
 	{
 		GenerationScheduler->SetProfiler(TerrainProfiler);
+		GenerationScheduler->SetRequestTracker(TerrainRequestTracker);
 	}
 }
 
@@ -1377,6 +1393,15 @@ void ATerrainManager::ResetProfiling()
 	if (TerrainProfiler.IsValid())
 	{
 		TerrainProfiler->Reset();
+
+		if (TerrainProfiler->GetRecordingToken() != 0)
+		{
+			TerrainRequestTracker = MakeShared<FTerrainRequestTracker, ESPMode::ThreadSafe>(ProfilingHistoryCapacity);
+			if (GenerationScheduler.IsValid())
+			{
+				GenerationScheduler->SetRequestTracker(TerrainRequestTracker);
+			}
+		}
 	}
 }
 
@@ -1475,6 +1500,11 @@ void ATerrainManager::BuildMemorySnapshot(FTerrainMemorySnapshot& OutSnapshot) c
 	{
 		OutSnapshot.ProfilerAllocatedBytes =
 			TerrainProfiler->GetAllocatedBytes();
+	}
+
+	if (TerrainRequestTracker.IsValid())
+	{
+		OutSnapshot.ProfilerAllocatedBytes += TerrainRequestTracker->GetAllocatedBytes();
 	}
 }
 
