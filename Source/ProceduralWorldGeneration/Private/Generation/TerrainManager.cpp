@@ -14,6 +14,7 @@
 #include "Generation/TerrainChunk.h"
 #include "Debug/TerrainDebugSnapshot.h"
 #include "Debug/TerrainDebugComponent.h"
+#include "Profiling/TerrainProfilingScope.h"
 
 
 ATerrainManager::ATerrainManager()
@@ -28,6 +29,11 @@ ATerrainManager::ATerrainManager()
 void ATerrainManager::BeginPlay()
 {
 	Super::BeginPlay();
+	
+	if (bProfileOnBeginPlay)
+	{
+		StartProfiling();
+	}
 	
 	UWorld* World = GetWorld();
 	if (!IsValid(World))
@@ -55,6 +61,9 @@ void ATerrainManager::BeginPlay()
 
 void ATerrainManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	StopProfiling();
+	TerrainProfiler.Reset();
+	
 	if (UWorld* World = GetWorld())
 	{
 		if (APlayerController* PlayerController = World->GetFirstPlayerController())
@@ -107,6 +116,8 @@ void ATerrainManager::GenerateTerrainChunks()
 
 void ATerrainManager::UpdateTerrain()
 {
+	PWG_PROFILE_SCOPE(TerrainProfiler, TerrainUpdate);
+	
 	InitializeGenerationScheduler();
 
 	GenerationScheduler->SetConcurrencyLimits(MaxConcurrentNoiseTasks, MaxConcurrentMeshTasks, MaxConcurrentCollisionTasks);
@@ -1280,4 +1291,103 @@ void ATerrainManager::BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) con
 
 		SchedulerData.CompletedResults = GenerationScheduler->GetCompletedResultCount();
 	}
+}
+
+FTerrainProfilerPtr ATerrainManager::GetTerrainProfiler() const
+{
+	return TerrainProfiler;
+}
+
+void ATerrainManager::StartProfiling()
+{
+	check(IsInGameThread());
+
+	if (!TerrainProfiler.IsValid())
+	{
+		TerrainProfiler = MakeShared<FTerrainProfiler, ESPMode::ThreadSafe>(ProfilingHistoryCapacity);
+	}
+
+	TerrainProfiler->StartRecording();
+}
+
+void ATerrainManager::StopProfiling()
+{
+	check(IsInGameThread());
+
+	if (TerrainProfiler.IsValid())
+	{
+		TerrainProfiler->StopRecording();
+	}
+}
+
+void ATerrainManager::ResetProfiling()
+{
+	check(IsInGameThread());
+
+	if (TerrainProfiler.IsValid())
+	{
+		TerrainProfiler->Reset();
+	}
+}
+
+bool ATerrainManager::IsProfilingEnabled() const
+{
+	return TerrainProfiler.IsValid() && TerrainProfiler->IsEnabled();
+}
+
+void ATerrainManager::BuildProfilingSnapshot(FTerrainProfilingSnapshot& OutSnapshot) const
+{
+	check(IsInGameThread());
+
+	if (TerrainProfiler.IsValid())
+	{
+		TerrainProfiler->BuildSnapshot(OutSnapshot);
+
+		return;
+	}
+
+	OutSnapshot.Reset();
+}
+
+void ATerrainManager::PrintProfilingStatistics() const
+{
+	FTerrainProfilingSnapshot Snapshot;
+
+	BuildProfilingSnapshot(Snapshot);
+
+	const FTerrainProfilingStatistics* Statistics = Snapshot.FindStatistics(
+		ETerrainProfilingOperation::TerrainUpdate);
+
+	if (!Statistics || !Statistics->HasSamples())
+	{
+		UE_LOG(LogTemp, Display, TEXT("PWG Profiling: No terrain update measurements available."));
+
+		return;
+	}
+
+	UE_LOG(LogTemp, Display, TEXT("========== PWG PROFILING =========="));
+
+	UE_LOG(LogTemp, Display, TEXT("Recording enabled: %s"), Snapshot.bEnabled ? TEXT("Yes") : TEXT("No"));
+
+	UE_LOG(LogTemp, Display, TEXT("Recording duration: %.2f seconds"), Snapshot.DurationSeconds);
+
+	UE_LOG(LogTemp, Display, TEXT("Total recorded samples: %llu"), static_cast<unsigned long long>(Snapshot.TotalSamples));
+
+	UE_LOG(LogTemp, Display, TEXT("Stored history samples: %d"), Snapshot.StoredSamples);
+
+	UE_LOG(LogTemp, Display, TEXT("Terrain Update:"));
+
+	UE_LOG(LogTemp, Display, TEXT("  Samples: %llu"), static_cast<unsigned long long>(Statistics->SampleCount));
+
+	UE_LOG(LogTemp, Display, TEXT("  Average: %.4f ms"), Statistics->GetAverageDurationMs());
+
+	UE_LOG(LogTemp, Display, TEXT("  Minimum: %.4f ms"), Statistics->MinDurationMs);
+
+	UE_LOG(LogTemp, Display, TEXT("  Maximum: %.4f ms"), Statistics->MaxDurationMs);
+
+	UE_LOG(LogTemp, Display, TEXT("  Last: %.4f ms"), Statistics->LastDurationMs);
+
+	UE_LOG(LogTemp, Display, TEXT("  Total: %.4f ms"), Statistics->TotalDurationMs);
+
+	UE_LOG(LogTemp, Display, TEXT("==================================="));
 }

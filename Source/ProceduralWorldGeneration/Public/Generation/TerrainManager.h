@@ -14,6 +14,7 @@
 #include "ChunkStreamingRequirements.h"
 #include "Terrain/TerrainStreamingPriority.h"
 #include "TerrainGenerationScheduler.h"
+#include "Profiling/TerrainProfiler.h"
 #include "TerrainManager.generated.h"
 
 class ATerrainChunk;
@@ -114,6 +115,16 @@ public:
 	
 	UFUNCTION(BlueprintPure, Category = "Terrain|Debug")
 	UTerrainDebugComponent* GetTerrainDebugComponent() const {return TerrainDebugComponent.Get();}
+	
+	FTerrainProfilerPtr GetTerrainProfiler() const;
+	void StartProfiling();
+	void StopProfiling();
+	void ResetProfiling();
+	bool IsProfilingEnabled() const;
+	void BuildProfilingSnapshot(FTerrainProfilingSnapshot& OutSnapshot) const;
+	
+	UFUNCTION(CallInEditor, Category = "Terrain|Profiling")
+	void PrintProfilingStatistics() const;
 	
 protected:
 	virtual void BeginPlay() override;
@@ -228,4 +239,12 @@ private:
 	void InvalidateStreamingRequirements();
 	
 	FChunkGenerationParameters GetChunkGenerationParameters(const FIntPoint& ChunkCoord) const;
+	
+	FTerrainProfilerPtr TerrainProfiler;
+
+	UPROPERTY(EditAnywhere, Category = "Terrain|Profiling")
+	bool bProfileOnBeginPlay = false;
+
+	UPROPERTY(EditAnywhere, Category = "Terrain|Profiling", meta = (ClampMin = "0", ClampMax = "1000000"))
+	int32 ProfilingHistoryCapacity = 16384;
 };
