@@ -129,7 +129,7 @@ private:
 	
 	TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
-	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion)> StartTask);
+	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD = INDEX_NONE);
 
-	static void QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion);
+	static void QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
 };

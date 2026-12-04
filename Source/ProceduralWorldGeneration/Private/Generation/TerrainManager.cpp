@@ -1158,6 +1158,8 @@ void ATerrainManager::InitializeGenerationScheduler()
 
 	GenerationScheduler = MakeShared<FTerrainGenerationScheduler, ESPMode::ThreadSafe>();
 
+	GenerationScheduler->SetProfiler(TerrainProfiler);
+
 	const TWeakObjectPtr<ATerrainManager> WeakThis(this);
 
 	GenerationScheduler->SetPriorityProvider(
@@ -1345,6 +1347,11 @@ void ATerrainManager::StartProfiling()
 	}
 
 	TerrainProfiler->StartRecording();
+
+	if (GenerationScheduler.IsValid())
+	{
+		GenerationScheduler->SetProfiler(TerrainProfiler);
+	}
 }
 
 void ATerrainManager::StopProfiling()

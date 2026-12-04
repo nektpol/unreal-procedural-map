@@ -451,7 +451,7 @@ void ATerrainChunk::RequestNoiseMap()
 
 	bNoiseMapRequested = QueueGenerationTask(
 		ETerrainGenerationTaskType::Noise,
-		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion)
+		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
 			const TWeakObjectPtr<ATerrainChunk> WeakThis(&Chunk);
 
@@ -459,7 +459,7 @@ void ATerrainChunk::RequestNoiseMap()
 				Chunk.GenerationParameters.MapChunkSize,
 				Chunk.GenerationParameters.MapChunkSize,
 				Chunk.GenerationParameters.NoiseGenerationParameters,
-				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FNoiseMap GeneratedNoiseMap) mutable
+				[WeakThis, RequestID, ProfilingContext, Completion = MoveTemp(Completion)](FNoiseMap GeneratedNoiseMap) mutable
 				{
 					QueueCompletedGenerationResult(
 						ETerrainGenerationTaskType::Noise,
@@ -469,7 +469,7 @@ void ATerrainChunk::RequestNoiseMap()
 						{
 							TargetChunk.OnNoiseMapReceived(MoveTemp(NoiseMapData));
 						},
-						MoveTemp(Completion));
+						MoveTemp(Completion), ProfilingContext);
 				});
 		});
 }
@@ -504,7 +504,7 @@ void ATerrainChunk::RequestMeshData()
 
 	const bool bQueued = QueueGenerationTask(
 		ETerrainGenerationTaskType::Mesh,
-		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion)
+		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
 			if (Chunk.DesiredLOD == INDEX_NONE || Chunk.CurrentLOD == Chunk.DesiredLOD)
 			{
@@ -517,6 +517,7 @@ void ATerrainChunk::RequestMeshData()
 			const TWeakObjectPtr<ATerrainChunk> WeakThis(&Chunk);
 
 			Chunk.RequestedLOD = Chunk.DesiredLOD;
+			ProfilingContext.LOD = Chunk.RequestedLOD;
 
 			FTerrainGenerationTask::RequestMeshData(
 				Chunk.NoiseMap,
@@ -524,7 +525,7 @@ void ATerrainChunk::RequestMeshData()
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
 				Chunk.GenerationParameters.HeightCurve,
 				Chunk.RequestedLOD,
-				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
+				[WeakThis, RequestID, ProfilingContext, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
 				{
 					QueueCompletedGenerationResult(
 						ETerrainGenerationTaskType::Mesh,
@@ -534,9 +535,9 @@ void ATerrainChunk::RequestMeshData()
 						{
 							TargetChunk.OnMeshDataReceived(MoveTemp(GeneratedMeshData));
 						},
-						MoveTemp(Completion));
+						MoveTemp(Completion), ProfilingContext);
 				});
-		});
+		}, RequestedLOD);
 
 	if (!bQueued)
 	{
@@ -608,7 +609,7 @@ void ATerrainChunk::RequestCollisionData()
 
 	bCollisionDataRequested = QueueGenerationTask(
 		ETerrainGenerationTaskType::Collision,
-		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion)
+		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
 			if (!Chunk.bCollisionRequired)
 			{
@@ -626,7 +627,7 @@ void ATerrainChunk::RequestCollisionData()
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
 				Chunk.GenerationParameters.HeightCurve,
 				Chunk.GenerationParameters.CollisionLOD,
-				[WeakThis, RequestID, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
+				[WeakThis, RequestID, ProfilingContext, Completion = MoveTemp(Completion)](FTerrainMeshData MeshData) mutable
 				{
 					QueueCompletedGenerationResult(
 						ETerrainGenerationTaskType::Collision,
@@ -636,9 +637,9 @@ void ATerrainChunk::RequestCollisionData()
 						{
 							TargetChunk.OnCollisionDataReceived(MoveTemp(GeneratedMeshData));
 						},
-						MoveTemp(Completion));
+						MoveTemp(Completion), ProfilingContext);
 				});
-		});
+		}, GenerationParameters.CollisionLOD);
 }
 
 void ATerrainChunk::OnCollisionDataReceived(FTerrainMeshData MeshData)
@@ -679,7 +680,7 @@ void ATerrainChunk::InvalidateGenerationRequests()
 	RequestedLOD = INDEX_NONE;
 }
 
-bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion)> StartTask)
+bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD)
 {
 	const auto Scheduler = GenerationScheduler.Pin();
 
@@ -700,7 +701,7 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 
 			return IsValid(Chunk) && Chunk->GenerationID == RequestID;
 		},
-		[WeakThis, RequestID, StartTask = MoveTemp(StartTask)](FTerrainGenerationScheduler::FCompletion Completion)
+		[WeakThis, RequestID, StartTask = MoveTemp(StartTask)](FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
 			ATerrainChunk* Chunk = WeakThis.Get();
 
@@ -710,13 +711,13 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 				return;
 			}
 
-			StartTask(*Chunk, RequestID, MoveTemp(Completion));
-		});
+			StartTask(*Chunk, RequestID, MoveTemp(Completion), MoveTemp(ProfilingContext));
+		}, LOD);
 
 	return true;
 }
 
-void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion)
+void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
 {
 	check(IsInGameThread());
 
@@ -756,7 +757,7 @@ void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Ty
 
 			ApplyResult(*TargetChunk);
 		},
-		MoveTemp(Completion));
+		MoveTemp(Completion), ProfilingContext);
 }
 
 bool ATerrainChunk::TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation, FVector& OutNormal) const

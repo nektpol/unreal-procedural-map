@@ -6,6 +6,7 @@
 #include "Templates/SharedPointer.h"
 #include "Templates/Function.h"
 #include "TerrainGenerationPriority.h"
+#include "Profiling/TerrainProfilingContext.h"
 
 enum class ETerrainGenerationTaskType : uint8
 {
@@ -19,13 +20,14 @@ class PROCEDURALWORLDGENERATION_API FTerrainGenerationScheduler : public TShared
 {
 public:
 	using FCompletion = TFunction<void()>;
-	using FStartTask = TFunction<void(FCompletion)>;
+	using FStartTask = TFunction<void(FCompletion, FTerrainProfilingContext)>;
 	using FApplyResult = TFunction<void()>;
 
 	using FPriorityProvider = TFunction<FTerrainGenerationPriority(const FIntPoint&, ETerrainGenerationTaskType)>;
 
-	void Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask);
-	void EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion);
+	void Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask, int32 LOD = INDEX_NONE);
+	void EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
+	void SetProfiler(const FTerrainProfilerPtr& InProfiler);
 	void SetPriorityProvider(FPriorityProvider InPriorityProvider);
 	void SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit);
 	void SetSubmissionBudget(int32 MaxSubmissions, double TimeBudgetMs, bool bEnabled);
@@ -42,6 +44,8 @@ private:
 	struct FQueuedTask
 	{
 		FIntPoint ChunkCoord = FIntPoint::ZeroValue;
+		FTerrainProfilingContext ProfilingContext;
+		double EnqueueTimeSeconds = 0.0;
 
 		TFunction<bool()> IsRequestValid;
 		FStartTask StartTask;
@@ -50,6 +54,8 @@ private:
 	struct FCompletedTask
 	{
 		FIntPoint ChunkCoord = FIntPoint::ZeroValue;
+		FTerrainProfilingContext ProfilingContext;
+		double EnqueueTimeSeconds = 0.0;
 
 		ETerrainGenerationTaskType Type = ETerrainGenerationTaskType::Noise;
 
@@ -65,6 +71,8 @@ private:
 	TArray<FCompletedTask> CompletedResults;
 
 	FPriorityProvider PriorityProvider;
+	FTerrainProfilerPtr Profiler;
+	uint64 NextProfilingRequestID = 0;
 
 	int32 ActiveTasks[TaskTypeCount] = {};
 	int32 MaxConcurrentTasks[TaskTypeCount] = {4, 4, 2};

@@ -3,8 +3,41 @@
 #include "Generation/TerrainGenerationScheduler.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformTime.h"
+#include "Profiling/TerrainProfilingScope.h"
 
-void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask)
+namespace
+{
+	ETerrainProfilingOperation GetQueueWaitOperation(ETerrainGenerationTaskType Type)
+	{
+		switch (Type)
+		{
+		case ETerrainGenerationTaskType::Noise: return ETerrainProfilingOperation::NoiseQueueWait;
+		case ETerrainGenerationTaskType::Mesh: return ETerrainProfilingOperation::MeshQueueWait;
+		case ETerrainGenerationTaskType::Collision: return ETerrainProfilingOperation::CollisionQueueWait;
+		default: return ETerrainProfilingOperation::Count;
+		}
+	}
+
+	ETerrainProfilingOperation GetSubmissionWaitOperation(ETerrainGenerationTaskType Type)
+	{
+		switch (Type)
+		{
+		case ETerrainGenerationTaskType::Noise: return ETerrainProfilingOperation::NoiseSubmissionWait;
+		case ETerrainGenerationTaskType::Mesh: return ETerrainProfilingOperation::MeshSubmissionWait;
+		case ETerrainGenerationTaskType::Collision: return ETerrainProfilingOperation::CollisionSubmissionWait;
+		default: return ETerrainProfilingOperation::Count;
+		}
+	}
+}
+
+void FTerrainGenerationScheduler::SetProfiler(const FTerrainProfilerPtr& InProfiler)
+{
+	check(IsInGameThread());
+
+	Profiler = InProfiler;
+}
+
+void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask, int32 LOD)
 {
 	check(IsInGameThread());
 
@@ -18,10 +51,26 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const
 	Task.IsRequestValid = MoveTemp(IsRequestValid);
 	Task.StartTask = MoveTemp(StartTask);
 
+	Task.ProfilingContext.ChunkCoordinate = ChunkCoord;
+	Task.ProfilingContext.LOD = LOD;
+	Task.ProfilingContext.RequestID = ++NextProfilingRequestID;
+
+	if (Profiler.IsValid())
+	{
+		const uint64 Token = Profiler->GetRecordingToken();
+
+		if (Token != 0)
+		{
+			Task.ProfilingContext.Profiler = Profiler;
+			Task.ProfilingContext.RecordingToken = Token;
+			Task.EnqueueTimeSeconds = FPlatformTime::Seconds();
+		}
+	}
+
 	Queues[Index].Add(MoveTemp(Task));
 }
 
-void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion)
+void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
 {
 	check(IsInGameThread());
 
@@ -54,6 +103,12 @@ void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskT
 
 	Task.ChunkCoord = ChunkCoord;
 	Task.Type = Type;
+	Task.ProfilingContext = ProfilingContext;
+
+	if (ProfilingContext.IsValid())
+	{
+		Task.EnqueueTimeSeconds = FPlatformTime::Seconds();
+	}
 	Task.IsRequestValid = MoveTemp(IsRequestValid);
 	Task.ApplyResult = MoveTemp(ApplyResult);
 	Task.Completion = MoveTemp(Completion);
@@ -82,6 +137,8 @@ void FTerrainGenerationScheduler::SetSubmissionBudget(int32 MaxSubmissions, doub
 
 int32 FTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTaskType Type, const TArray<FQueuedTask>& Queue) const
 {
+	PWG_PROFILE_SCOPE(Profiler, SchedulerTaskSelection);
+
 	int32 BestIndex = INDEX_NONE;
 
 	FTerrainGenerationPriority BestPriority;
@@ -116,6 +173,8 @@ int32 FTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTas
 
 void FTerrainGenerationScheduler::Pump()
 {
+	PWG_PROFILE_SCOPE(Profiler, SchedulerPump);
+
 	check(IsInGameThread());
 
 	if (bIsPumping)
@@ -132,6 +191,8 @@ void FTerrainGenerationScheduler::Pump()
 
 void FTerrainGenerationScheduler::ProcessCompletedResults()
 {
+	PWG_PROFILE_SCOPE(Profiler, CompletedResultsProcessing);
+
 	check(IsInGameThread());
 
 	if (bIsProcessingResults || CompletedResults.IsEmpty())
@@ -179,6 +240,11 @@ void FTerrainGenerationScheduler::ProcessCompletedResults()
 
 		if (Task.IsRequestValid && Task.IsRequestValid() && Task.ApplyResult)
 		{
+			if (Task.ProfilingContext.IsValid())
+			{
+				Task.ProfilingContext.RecordDuration(GetSubmissionWaitOperation(Task.Type), Task.EnqueueTimeSeconds, FPlatformTime::Seconds());
+			}
+
 			Task.ApplyResult();
 
 			++ProcessedResults;
@@ -219,13 +285,18 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 
 		const TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> WeakThis = AsShared();
 
+		if (Task.ProfilingContext.IsValid())
+		{
+			Task.ProfilingContext.RecordDuration(GetQueueWaitOperation(Type), Task.EnqueueTimeSeconds, FPlatformTime::Seconds());
+		}
+
 		Task.StartTask([WeakThis, Type]()
 		{
 			if (const auto Scheduler = WeakThis.Pin())
 			{
 				Scheduler->OnTaskCompleted(Type);
 			}
-		});
+		}, MoveTemp(Task.ProfilingContext));
 	}
 }
 
@@ -292,6 +363,8 @@ void FTerrainGenerationScheduler::SetPriorityProvider(FPriorityProvider InPriori
 
 int32 FTerrainGenerationScheduler::FindHighestPriorityCompletedResult() const
 {
+	PWG_PROFILE_SCOPE(Profiler, SchedulerTaskSelection);
+
 	int32 BestIndex = INDEX_NONE;
 
 	FTerrainGenerationPriority BestPriority;
