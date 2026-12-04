@@ -9,6 +9,9 @@
 #include "Widgets/Layout/SSeparator.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Input/SSpinBox.h"
 #include "Misc/Timespan.h"
 
 #define LOCTEXT_NAMESPACE "SPWGMonitor"
@@ -113,6 +116,9 @@ TSharedRef<SWidget> SPWGMonitor::BuildToolbar()
 		.Padding(8.f)
 		.BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
 		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
 			SNew(SHorizontalBox)
 
 			+ SHorizontalBox::Slot()
@@ -129,6 +135,7 @@ TSharedRef<SWidget> SPWGMonitor::BuildToolbar()
 			[
 				SAssignNew(WorldComboBox, SComboBox<TSharedPtr<FPWGMonitorWorldEntry>>)
 				.OptionsSource(&MonitorSession->GetAvailableWorlds())
+				.IsEnabled_Lambda([this]() { return !MonitorSession->IsSessionActive(); })
 				.OnGenerateWidget(this, &SPWGMonitor::GenerateWorldOption)
 				.OnSelectionChanged(this, &SPWGMonitor::HandleWorldSelectionChanged)
 				[
@@ -151,6 +158,7 @@ TSharedRef<SWidget> SPWGMonitor::BuildToolbar()
 			[
 				SAssignNew(ManagerComboBox, SComboBox<TSharedPtr<FPWGMonitorManagerEntry>>)
 				.OptionsSource(&MonitorSession->GetAvailableManagers())
+				.IsEnabled_Lambda([this]() { return !MonitorSession->IsSessionActive(); })
 				.OnGenerateWidget(this, &SPWGMonitor::GenerateManagerOption)
 				.OnSelectionChanged(this, &SPWGMonitor::HandleManagerSelectionChanged)
 				[
@@ -167,6 +175,50 @@ TSharedRef<SWidget> SPWGMonitor::BuildToolbar()
 				SNew(STextBlock)
 				.Text(this, &SPWGMonitor::GetSessionStatusText)
 				.ColorAndOpacity(this, &SPWGMonitor::GetSessionStatusColor)
+			]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 0.f)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 8.f, 0.f)
+				[
+					SNew(SButton)
+					.Text(LOCTEXT("StartRecording", "Start Recording"))
+					.IsEnabled_Lambda([this]() { return MonitorSession->CanStartRecording(); })
+					.OnClicked_Lambda([this]() { MonitorSession->StartManualRecording(); return FReply::Handled(); })
+				]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0.f, 0.f, 12.f, 0.f)
+				[
+					SNew(SButton)
+					.Text(LOCTEXT("StopRecording", "Stop"))
+					.IsEnabled_Lambda([this]() { return MonitorSession->IsSessionActive(); })
+					.OnClicked_Lambda([this]() { MonitorSession->StopRecording(); return FReply::Handled(); })
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SCheckBox)
+					.IsChecked_Lambda([this]() { return MonitorSession->IsAutomaticPIEEnabled() ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState State) { MonitorSession->SetAutomaticPIEEnabled(State == ECheckBoxState::Checked); })
+					[
+						SNew(STextBlock).Text(LOCTEXT("AutoPIE", "Auto-record PIE"))
+					]
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 8.f, 0.f, 0.f)
+			[
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
+				[
+					SNew(STextBlock).Text(LOCTEXT("HitchThreshold", "Hitch threshold (ms):"))
+				]
+				+ SHorizontalBox::Slot().AutoWidth()
+				[
+					SNew(SSpinBox<double>)
+					.MinValue(1.0).MaxValue(10000.0).MinSliderValue(1.0).MaxSliderValue(250.0)
+					.Value_Lambda([this]() { return MonitorSession->GetFrameProfiler().GetHitchThreshold(); })
+					.IsEnabled_Lambda([this]() { return !MonitorSession->IsSessionActive(); })
+					.OnValueChanged_Lambda([this](double Value) { MonitorSession->SetHitchThreshold(Value); })
+				]
 			]
 		];
 }
@@ -365,43 +417,49 @@ FText SPWGMonitor::GetContentText() const
 {
 	if (!MonitorSession.IsValid())
 	{
-		return LOCTEXT(
-			"NoMonitorSession",
-			"No monitoring session available.");
+		return LOCTEXT("NoMonitorSession", "No monitoring session available.");
 	}
-
-	const FPWGFrameProfilingSnapshot& Frame = MonitorSession->GetFrameSnapshot();
-
-	if (!MonitorSession->IsSessionActive() && Frame.TotalFrames == 0)
+	const FPWGMonitorRecordingInfo& Info = MonitorSession->GetRecordingInfo();
+	if (!Info.IsValid())
 	{
-		return LOCTEXT(
-			"NoSession",
-			"Start a PIE session to monitor terrain generation.");
+		return LOCTEXT("NoSession", "Select a terrain manager and start recording, or start PIE with automatic recording enabled.");
 	}
-
-	FString Text;
-
-	if (!MonitorSession->IsSessionActive())
+	const TCHAR* Mode = TEXT("None");
+	switch (Info.Mode)
 	{
-		Text += TEXT("LAST COMPLETED SESSION\n\n");
+	case EPWGMonitorRecordingMode::AutomaticPIE: Mode = TEXT("Automatic PIE"); break;
+	case EPWGMonitorRecordingMode::ManualEditor: Mode = TEXT("Manual Editor"); break;
+	case EPWGMonitorRecordingMode::ManualPIE: Mode = TEXT("Manual PIE"); break;
+	default: break;
 	}
-
-	Text += BuildFrameStatisticsText();
+	const TCHAR* Reason = TEXT("None");
+	switch (Info.EndReason)
+	{
+	case EPWGMonitorRecordingEndReason::ManualStop: Reason = TEXT("Manual stop"); break;
+	case EPWGMonitorRecordingEndReason::PIEStarted: Reason = TEXT("PIE started"); break;
+	case EPWGMonitorRecordingEndReason::PIEEnded: Reason = TEXT("PIE ended"); break;
+	case EPWGMonitorRecordingEndReason::ManagerDestroyed: Reason = TEXT("Manager destroyed"); break;
+	case EPWGMonitorRecordingEndReason::WorldDestroyed: Reason = TEXT("World destroyed"); break;
+	case EPWGMonitorRecordingEndReason::ModuleShutdown: Reason = TEXT("Module shutdown"); break;
+	default: break;
+	}
+	FString Text = Info.bCompleted ? TEXT("LAST COMPLETED SESSION\n\n") : TEXT("ACTIVE RECORDING\n\n");
+	Text += FString::Printf(TEXT("Recording: %s\nMode: %s\nWorld: %s\nManager: %s\nStarted (UTC): %s\n"), *Info.RecordingID.ToString(), Mode, *Info.WorldName, *Info.ManagerName, *Info.StartDateTime.ToIso8601());
+	if (Info.bCompleted)
+	{
+		Text += FString::Printf(TEXT("Ended (UTC): %s\nReason: %s\n"), *Info.EndDateTime.ToIso8601(), Reason);
+	}
+	if (Info.bAdoptedExistingTerrainRecording)
+	{
+		Text += TEXT("Terrain timing includes samples from before monitor recording began.\n");
+	}
 	Text += TEXT("\n");
-	Text += BuildHitchStatisticsText();
-
-	if (MonitorSession->IsSessionActive())
-	{
-		Text += TEXT("\n");
-		Text += BuildTerrainStatisticsText();
-		Text += TEXT("\n");
-		Text += BuildMemoryStatisticsText();
-		Text += TEXT("\n");
-		Text += BuildAsyncMemoryStatisticsText();
-		Text += TEXT("\n");
-		Text += BuildProfilingStatisticsText();
-	}
-
+	Text += BuildFrameStatisticsText() + TEXT("\n");
+	Text += BuildHitchStatisticsText() + TEXT("\n");
+	Text += BuildTerrainStatisticsText() + TEXT("\n");
+	Text += BuildMemoryStatisticsText() + TEXT("\n");
+	Text += BuildAsyncMemoryStatisticsText() + TEXT("\n");
+	Text += BuildProfilingStatisticsText();
 	return FText::FromString(Text);
 }
 

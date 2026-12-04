@@ -20,6 +20,8 @@ void FPWGMonitorSession::Initialize()
 	bInitialized = true;
 
 	FrameProfiler.Initialize();
+	PreBeginPIEHandle = FEditorDelegates::PreBeginPIE.AddRaw(this, &FPWGMonitorSession::HandlePreBeginPIE);
+	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddRaw(this, &FPWGMonitorSession::HandleWorldCleanup);
 
 	PostPIEStartedHandle = FEditorDelegates::PostPIEStarted.AddRaw(this, &FPWGMonitorSession::HandlePIEStarted);
 	PrePIEEndedHandle = FEditorDelegates::PrePIEEnded.AddRaw(this, &FPWGMonitorSession::HandlePIEEnded);
@@ -36,11 +38,12 @@ void FPWGMonitorSession::Initialize()
 		{
 			if (Context.WorldType == EWorldType::PIE && IsValid(Context.World()))
 			{
-				StartSession();
+				HandlePIEStarted(false);
 				break;
 			}
 		}
 	}
+	RefreshSelectionOptions();
 }
 
 void FPWGMonitorSession::Shutdown()
@@ -60,7 +63,9 @@ void FPWGMonitorSession::Shutdown()
 	FEditorDelegates::PausePIE.Remove(PausePIEHandle);
 	FEditorDelegates::ResumePIE.Remove(ResumePIEHandle);
 
-	StopSession();
+	FEditorDelegates::PreBeginPIE.Remove(PreBeginPIEHandle);
+	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
+	StopSession(EPWGMonitorRecordingEndReason::ModuleShutdown);
 
 	FrameProfiler.Shutdown();
 
@@ -70,17 +75,29 @@ void FPWGMonitorSession::Shutdown()
 
 void FPWGMonitorSession::HandlePIEStarted(bool bIsSimulating)
 {
-	StartSession();
+	if (IsSessionActive())
+	{
+		StopSession(EPWGMonitorRecordingEndReason::PIEStarted);
+	}
+	bPIEEnding = false;
+	bPendingAutomaticPIE = bAutomaticPIE;
+	TryStartAutomaticPIE();
 }
 
 void FPWGMonitorSession::HandlePIEEnded(bool bIsSimulating)
 {
-	StopSession();
+	bPendingAutomaticPIE = false;
+	bPIEEnding = true;
+	if (IsPIERecording())
+	{
+		StopSession(EPWGMonitorRecordingEndReason::PIEEnded);
+	}
+	RefreshSelectionOptions();
 }
 
 void FPWGMonitorSession::HandlePIEPaused(bool bIsSimulating)
 {
-	if (!IsSessionActive())
+	if (!IsPIERecording())
 	{
 		return;
 	}
@@ -98,7 +115,7 @@ void FPWGMonitorSession::HandlePIEPaused(bool bIsSimulating)
 
 void FPWGMonitorSession::HandlePIEResumed(bool bIsSimulating)
 {
-	if (!IsSessionActive())
+	if (!IsPIERecording())
 	{
 		return;
 	}
@@ -112,67 +129,102 @@ void FPWGMonitorSession::HandlePIEResumed(bool bIsSimulating)
 	OnSessionUpdated.Broadcast();
 }
 
-void FPWGMonitorSession::StartSession()
+bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 {
-	if (IsSessionActive())
+	check(IsInGameThread());
+	if (IsSessionActive() || !IsSelectedManagerValid())
+	{
+		return false;
+	}
+
+	ATerrainManager* Manager = SelectedManager->Manager.Get();
+	InvalidateSnapshot();
+	CompletedRecording.Reset();
+	RecordingInfo.Reset();
+	RecordingInfo.RecordingID = FGuid::NewGuid();
+	RecordingInfo.Mode = Mode;
+	RecordingInfo.WorldName = SelectedWorld->DisplayName;
+	RecordingInfo.ManagerName = SelectedManager->DisplayName;
+	RecordingInfo.ManagerPath = Manager->GetPathName();
+	RecordingInfo.StartDateTime = FDateTime::UtcNow();
+	RecordingInfo.StartTimeSeconds = FPlatformTime::Seconds();
+	SessionStartTime = RecordingInfo.StartTimeSeconds;
+	FinalSessionDuration = 0.0;
+
+	// Preserve BeginPlay terrain timing for automatic PIE recordings only.
+	RecordingInfo.bAdoptedExistingTerrainRecording = Mode == EPWGMonitorRecordingMode::AutomaticPIE && Manager->IsProfilingEnabled();
+	if (!RecordingInfo.bAdoptedExistingTerrainRecording)
+	{
+		Manager->StopProfiling();
+		Manager->StartProfiling();
+	}
+	RecordingProfiler = Manager->GetTerrainProfiler();
+	SessionState = EPWGMonitorSessionState::Running;
+	bPendingAutomaticPIE = false;
+	FrameProfiler.StartRecording();
+	if (IsPIERecording() && Manager->GetWorld()->IsPaused())
+	{
+		SessionState = EPWGMonitorSessionState::Paused;
+		FrameProfiler.PauseRecording();
+	}
+	FrameProfiler.BuildSnapshot(FrameSnapshot);
+	RefreshSnapshot();
+	OnSelectionOptionsChanged.Broadcast();
+	OnSessionUpdated.Broadcast();
+	return true;
+}
+
+void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
+{
+	check(IsInGameThread());
+	if (!IsSessionActive())
 	{
 		return;
 	}
 
-	SessionState = EPWGMonitorSessionState::Running;
-
-	SessionStartTime = FPlatformTime::Seconds();
-	FinalSessionDuration = 0.0;
-
-	DiscoveryElapsedTime = 0.f;
-
-	SelectedWorld.Reset();
-	SelectedManager.Reset();
-
-	AvailableWorlds.Reset();
-	AvailableManagers.Reset();
-
-	InvalidateSnapshot();
-
-	FrameProfiler.StartRecording();
-
-	FrameProfiler.BuildSnapshot(FrameSnapshot);
-
-	RefreshAvailableWorlds();
-	RefreshAvailableManagers();
-	RefreshSnapshot();
-
-	OnSelectionOptionsChanged.Broadcast();
-	OnSessionUpdated.Broadcast();
-}
-
-void FPWGMonitorSession::StopSession()
-{
-	if (IsSessionActive())
+	// Capture final resident state while the actor still exists.
+	if (Reason != EPWGMonitorRecordingEndReason::WorldDestroyed && IsSelectedManagerValid())
 	{
-		FinalSessionDuration = GetSessionDuration();
+		RefreshSnapshot();
+		RefreshMemorySnapshot(true);
 	}
-
 	FrameProfiler.StopRecording();
-
 	FrameProfiler.BuildSnapshot(FrameSnapshot);
-
-	SessionState = EPWGMonitorSessionState::Inactive;
-
-	SelectedWorld.Reset();
-	SelectedManager.Reset();
-
-	AvailableWorlds.Reset();
-	AvailableManagers.Reset();
-
+	if (RecordingProfiler.IsValid())
+	{
+		RecordingProfiler->StopRecording();
+		RecordingProfiler->BuildSnapshot(ProfilingSnapshot);
+		bHasValidProfilingSnapshot = !ProfilingSnapshot.OperationStatistics.IsEmpty();
+	}
+	RecordingInfo.EndTimeSeconds = FPlatformTime::Seconds();
+	RecordingInfo.EndDateTime = FDateTime::UtcNow();
+	RecordingInfo.EndReason = Reason;
+	RecordingInfo.bCompleted = true;
+	FinalSessionDuration = RecordingInfo.GetDurationSeconds();
+	CompletedRecording.RecordingInfo = RecordingInfo;
+	CompletedRecording.TerrainSnapshot = MoveTemp(Snapshot);
+	CompletedRecording.ProfilingSnapshot = MoveTemp(ProfilingSnapshot);
+	CompletedRecording.MemorySnapshot = MoveTemp(MemorySnapshot);
+	CompletedRecording.FrameSnapshot = FrameSnapshot;
+	CompletedRecording.PeakMeasuredMemoryBytes = PeakMeasuredMemoryBytes;
+	CompletedRecording.PeakEstimatedTextureBytes = PeakEstimatedTextureBytes;
+	CompletedRecording.bHasTerrainSnapshot = bHasValidSnapshot;
+	CompletedRecording.bHasProfilingSnapshot = bHasValidProfilingSnapshot;
+	CompletedRecording.bHasMemorySnapshot = bHasValidMemorySnapshot;
+	RecordingProfiler.Reset();
 	InvalidateSnapshot();
-
+	SessionState = EPWGMonitorSessionState::Inactive;
 	OnSelectionOptionsChanged.Broadcast();
 	OnSessionUpdated.Broadcast();
 }
 
 bool FPWGMonitorSession::RefreshAvailableWorlds()
 {
+	if (IsSessionActive())
+	{
+		return false;
+	}
+
 	TArray<TSharedPtr<FPWGMonitorWorldEntry>> NewWorlds;
 
 	if (GEngine)
@@ -181,7 +233,7 @@ bool FPWGMonitorSession::RefreshAvailableWorlds()
 		{
 			UWorld* World = Context.World();
 
-			if (Context.WorldType != EWorldType::PIE || !IsValid(World))
+			if (!IsValid(World) || (Context.WorldType != EWorldType::Editor && Context.WorldType != EWorldType::PIE) || (bPIEEnding && Context.WorldType == EWorldType::PIE))
 			{
 				continue;
 			}
@@ -198,10 +250,9 @@ bool FPWGMonitorSession::RefreshAvailableWorlds()
 
 			Entry->World = World;
 
-			Entry->DisplayName = FString::Printf(
-				TEXT("PIE %d - %s"),
-				Context.PIEInstance,
-				*World->GetName());
+			Entry->DisplayName = Context.WorldType == EWorldType::PIE
+				? FString::Printf(TEXT("PIE %d - %s"), Context.PIEInstance, *World->GetName())
+				: FString::Printf(TEXT("Editor - %s"), *World->GetName());
 
 			NewWorlds.Add(Entry);
 		}
@@ -232,6 +283,11 @@ bool FPWGMonitorSession::RefreshAvailableWorlds()
 
 bool FPWGMonitorSession::RefreshAvailableManagers()
 {
+	if (IsSessionActive())
+	{
+		return false;
+	}
+
 	TArray<TSharedPtr<FPWGMonitorManagerEntry>> NewManagers;
 
 	UWorld* World = SelectedWorld.IsValid() ? SelectedWorld->World.Get() : nullptr;
@@ -287,6 +343,11 @@ bool FPWGMonitorSession::RefreshAvailableManagers()
 
 void FPWGMonitorSession::SelectWorld(TSharedPtr<FPWGMonitorWorldEntry> WorldEntry)
 {
+	if (IsSessionActive())
+	{
+		return;
+	}
+
 	if (!WorldEntry.IsValid() || !AvailableWorlds.Contains(WorldEntry) || !WorldEntry->World.IsValid())
 	{
 		return;
@@ -312,6 +373,11 @@ void FPWGMonitorSession::SelectWorld(TSharedPtr<FPWGMonitorWorldEntry> WorldEntr
 
 void FPWGMonitorSession::SelectManager(TSharedPtr<FPWGMonitorManagerEntry> ManagerEntry)
 {
+	if (IsSessionActive())
+	{
+		return;
+	}
+
 	if (!ManagerEntry.IsValid() || !AvailableManagers.Contains(ManagerEntry) || !ManagerEntry->Manager.IsValid())
 	{
 		return;
@@ -335,32 +401,19 @@ void FPWGMonitorSession::SelectManager(TSharedPtr<FPWGMonitorManagerEntry> Manag
 void FPWGMonitorSession::RefreshSnapshot()
 {
 	check(IsInGameThread());
-
-	if (!IsSessionActive() || !SelectedManager.IsValid())
+	if (!IsSessionActive() || !IsSelectedManagerValid())
 	{
-		InvalidateSnapshot();
-
 		return;
 	}
-
 	const ATerrainManager* Manager = SelectedManager->Manager.Get();
-
-	if (!IsValid(Manager) || Manager->IsActorBeingDestroyed())
-	{
-		InvalidateSnapshot();
-
-		return;
-	}
-
 	Manager->BuildDebugSnapshot(Snapshot);
-
 	bHasValidSnapshot = true;
-
 	RefreshMemorySnapshot();
-
-	Manager->BuildProfilingSnapshot(ProfilingSnapshot);
-
-	bHasValidProfilingSnapshot = !ProfilingSnapshot.OperationStatistics.IsEmpty();
+	if (RecordingProfiler.IsValid())
+	{
+		RecordingProfiler->BuildSnapshot(ProfilingSnapshot);
+		bHasValidProfilingSnapshot = !ProfilingSnapshot.OperationStatistics.IsEmpty();
+	}
 }
 
 void FPWGMonitorSession::InvalidateSnapshot()
@@ -385,33 +438,25 @@ void FPWGMonitorSession::InvalidateSnapshot()
 bool FPWGMonitorSession::Tick(float DeltaTime)
 {
 	check(IsInGameThread());
-
-	if (!IsSessionActive())
+	if (IsSessionActive() && !IsSelectedManagerValid())
 	{
-		return true;
+		StopSession(SelectedWorld.IsValid() && SelectedWorld->World.IsValid()
+			? EPWGMonitorRecordingEndReason::ManagerDestroyed
+			: EPWGMonitorRecordingEndReason::WorldDestroyed);
 	}
-
-	DiscoveryElapsedTime += DeltaTime;
-
-	if (DiscoveryElapsedTime >= DiscoveryInterval)
+	const double Now = FPlatformTime::Seconds();
+	if (!IsSessionActive() && Now - LastDiscoveryTime >= DiscoveryInterval)
 	{
-		DiscoveryElapsedTime = 0.f;
-
-		const bool bWorldsChanged = RefreshAvailableWorlds();
-		const bool bManagersChanged = RefreshAvailableManagers();
-
-		if (bWorldsChanged || bManagersChanged)
-		{
-			OnSelectionOptionsChanged.Broadcast();
-		}
+		LastDiscoveryTime = Now;
+		RefreshSelectionOptions();
+		TryStartAutomaticPIE();
 	}
-
-	RefreshSnapshot();
-
-	FrameProfiler.BuildSnapshot(FrameSnapshot);
-
-	OnSessionUpdated.Broadcast();
-
+	if (IsSessionActive())
+	{
+		RefreshSnapshot();
+		FrameProfiler.BuildSnapshot(FrameSnapshot);
+		OnSessionUpdated.Broadcast();
+	}
 	return true;
 }
 
@@ -427,7 +472,7 @@ bool FPWGMonitorSession::IsSessionActive() const
 
 bool FPWGMonitorSession::HasValidSnapshot() const
 {
-	return bHasValidSnapshot;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.bHasTerrainSnapshot : bHasValidSnapshot;
 }
 
 double FPWGMonitorSession::GetSessionDuration() const
@@ -459,12 +504,12 @@ TSharedPtr<FPWGMonitorManagerEntry> FPWGMonitorSession::GetSelectedManager() con
 
 const FTerrainDebugSnapshot& FPWGMonitorSession::GetSnapshot() const
 {
-	return Snapshot;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.TerrainSnapshot : Snapshot;
 }
 
 const FPWGFrameProfilingSnapshot& FPWGMonitorSession::GetFrameSnapshot() const
 {
-	return FrameSnapshot;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.FrameSnapshot : FrameSnapshot;
 }
 
 const FPWGFrameProfiler& FPWGMonitorSession::GetFrameProfiler() const
@@ -474,6 +519,10 @@ const FPWGFrameProfiler& FPWGMonitorSession::GetFrameProfiler() const
 
 void FPWGMonitorSession::SetHitchThreshold(double ThresholdMs)
 {
+	if (IsSessionActive())
+	{
+		return;
+	}
 	FrameProfiler.SetHitchThreshold(ThresholdMs);
 
 	FrameProfiler.BuildSnapshot(FrameSnapshot);
@@ -483,22 +532,20 @@ void FPWGMonitorSession::SetHitchThreshold(double ThresholdMs)
 
 bool FPWGMonitorSession::HasValidProfilingSnapshot() const
 {
-	return bHasValidProfilingSnapshot;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.bHasProfilingSnapshot : bHasValidProfilingSnapshot;
 }
 
 const FTerrainProfilingSnapshot& FPWGMonitorSession::GetProfilingSnapshot() const
 {
-	return ProfilingSnapshot;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.ProfilingSnapshot : ProfilingSnapshot;
 }
 
-void FPWGMonitorSession::RefreshMemorySnapshot()
+void FPWGMonitorSession::RefreshMemorySnapshot(bool bForce)
 {
 	check(IsInGameThread());
 
 	if (!IsSessionActive() || !SelectedManager.IsValid())
 	{
-		InvalidateMemorySnapshot();
-
 		return;
 	}
 
@@ -506,14 +553,12 @@ void FPWGMonitorSession::RefreshMemorySnapshot()
 
 	if (!IsValid(Manager) || Manager->IsActorBeingDestroyed())
 	{
-		InvalidateMemorySnapshot();
-
 		return;
 	}
 
 	const double CurrentTime = FPlatformTime::Seconds();
 
-	if (bHasValidMemorySnapshot
+	if (!bForce && bHasValidMemorySnapshot
 		&& CurrentTime - LastMemorySnapshotTime < MemorySnapshotInterval)
 	{
 		return;
@@ -549,20 +594,124 @@ void FPWGMonitorSession::InvalidateMemorySnapshot()
 
 bool FPWGMonitorSession::HasValidMemorySnapshot() const
 {
-	return bHasValidMemorySnapshot;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.bHasMemorySnapshot : bHasValidMemorySnapshot;
 }
 
 const FTerrainMemorySnapshot& FPWGMonitorSession::GetMemorySnapshot() const
 {
-	return MemorySnapshot;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.MemorySnapshot : MemorySnapshot;
 }
 
 uint64 FPWGMonitorSession::GetPeakMeasuredMemoryBytes() const
 {
-	return PeakMeasuredMemoryBytes;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.PeakMeasuredMemoryBytes : PeakMeasuredMemoryBytes;
 }
 
 uint64 FPWGMonitorSession::GetPeakEstimatedTextureBytes() const
 {
-	return PeakEstimatedTextureBytes;
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.PeakEstimatedTextureBytes : PeakEstimatedTextureBytes;
+}
+
+bool FPWGMonitorSession::IsSelectedManagerValid() const
+{
+	if (!SelectedWorld.IsValid() || !SelectedWorld->World.IsValid() || !SelectedManager.IsValid())
+	{
+		return false;
+	}
+	const ATerrainManager* Manager = SelectedManager->Manager.Get();
+	return IsValid(Manager) && !Manager->IsActorBeingDestroyed() && Manager->GetWorld() == SelectedWorld->World.Get();
+}
+
+bool FPWGMonitorSession::IsPIERecording() const
+{
+	return IsSessionActive() && (RecordingInfo.Mode == EPWGMonitorRecordingMode::AutomaticPIE || RecordingInfo.Mode == EPWGMonitorRecordingMode::ManualPIE);
+}
+
+bool FPWGMonitorSession::CanStartRecording() const
+{
+	return bInitialized && !IsSessionActive() && IsSelectedManagerValid()
+		&& !(bPIEEnding && SelectedWorld->World->WorldType == EWorldType::PIE);
+}
+
+bool FPWGMonitorSession::StartManualRecording()
+{
+	if (!CanStartRecording())
+	{
+		return false;
+	}
+	return StartSession(SelectedWorld->World->WorldType == EWorldType::PIE
+		? EPWGMonitorRecordingMode::ManualPIE : EPWGMonitorRecordingMode::ManualEditor);
+}
+
+void FPWGMonitorSession::StopRecording()
+{
+	bPendingAutomaticPIE = false;
+	StopSession(EPWGMonitorRecordingEndReason::ManualStop);
+}
+
+void FPWGMonitorSession::SetAutomaticPIEEnabled(bool bEnabled)
+{
+	bAutomaticPIE = bEnabled;
+	if (!bEnabled)
+	{
+		bPendingAutomaticPIE = false;
+	}
+	OnSessionUpdated.Broadcast();
+}
+
+void FPWGMonitorSession::HandlePreBeginPIE(bool bIsSimulating)
+{
+	if (IsSessionActive())
+	{
+		StopSession(EPWGMonitorRecordingEndReason::PIEStarted);
+	}
+	bPIEEnding = false;
+}
+
+void FPWGMonitorSession::HandleWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources)
+{
+	if (IsSessionActive() && SelectedWorld.IsValid() && SelectedWorld->World.Get() == World)
+	{
+		// Cleanup may already have invalidated actors: preserve last resident snapshots.
+		StopSession(EPWGMonitorRecordingEndReason::WorldDestroyed);
+	}
+}
+
+void FPWGMonitorSession::RefreshSelectionOptions()
+{
+	const bool bWorldsChanged = RefreshAvailableWorlds();
+	const bool bManagersChanged = RefreshAvailableManagers();
+	if (bWorldsChanged || bManagersChanged)
+	{
+		OnSelectionOptionsChanged.Broadcast();
+		OnSessionUpdated.Broadcast();
+	}
+}
+
+void FPWGMonitorSession::TryStartAutomaticPIE()
+{
+	if (!bPendingAutomaticPIE || bPIEEnding || IsSessionActive())
+	{
+		return;
+	}
+	RefreshAvailableWorlds();
+	for (const auto& Entry : AvailableWorlds)
+	{
+		UWorld* World = Entry->World.Get();
+		if (!IsValid(World) || World->WorldType != EWorldType::PIE)
+		{
+			continue;
+		}
+		if (SelectedWorld != Entry)
+		{
+			SelectedWorld = Entry;
+			SelectedManager.Reset();
+		}
+		RefreshAvailableManagers();
+		if (StartSession(EPWGMonitorRecordingMode::AutomaticPIE))
+		{
+			return;
+		}
+	}
+	OnSelectionOptionsChanged.Broadcast();
 }

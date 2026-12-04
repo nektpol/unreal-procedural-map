@@ -8,6 +8,8 @@
 #include "Debug/TerrainDebugSnapshot.h"
 #include "Profiling/TerrainProfilingTypes.h"
 #include "Profiling/TerrainMemoryTypes.h"
+#include "Monitoring/PWGMonitorRecordingTypes.h"
+#include "Profiling/TerrainProfiler.h"
 
 class ATerrainManager;
 class UWorld;
@@ -38,6 +40,14 @@ class FPWGMonitorSession
 public:
 	void Initialize();
 	void Shutdown();
+	bool StartManualRecording();
+	void StopRecording();
+	bool CanStartRecording() const;
+	bool IsAutomaticPIEEnabled() const { return bAutomaticPIE; }
+	void SetAutomaticPIEEnabled(bool bEnabled);
+	const FPWGMonitorRecordingInfo& GetRecordingInfo() const { return RecordingInfo; }
+	const FPWGMonitorCompletedRecording& GetCompletedRecording() const { return CompletedRecording; }
+
 	
 	const FPWGFrameProfilingSnapshot& GetFrameSnapshot() const;
 	const FPWGFrameProfiler& GetFrameProfiler() const;
@@ -101,7 +111,15 @@ private:
 	double SessionStartTime = 0.0;
 	double FinalSessionDuration = 0.0;
 
-	float DiscoveryElapsedTime = 0.f;
+	double LastDiscoveryTime = 0.0;
+	bool bAutomaticPIE = true;
+	bool bPendingAutomaticPIE = false;
+	bool bPIEEnding = false;
+	FPWGMonitorRecordingInfo RecordingInfo;
+	FPWGMonitorCompletedRecording CompletedRecording;
+	FTerrainProfilerPtr RecordingProfiler;
+	FDelegateHandle PreBeginPIEHandle;
+	FDelegateHandle WorldCleanupHandle;
 
 	static constexpr float SnapshotInterval = 0.2f;
 	static constexpr float DiscoveryInterval = 1.f;
@@ -118,8 +136,14 @@ private:
 	void HandlePIEPaused(bool bIsSimulating);
 	void HandlePIEResumed(bool bIsSimulating);
 
-	void StartSession();
-	void StopSession();
+	bool StartSession(EPWGMonitorRecordingMode Mode);
+	void StopSession(EPWGMonitorRecordingEndReason Reason);
+	void HandlePreBeginPIE(bool bIsSimulating);
+	void HandleWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
+	void TryStartAutomaticPIE();
+	bool IsPIERecording() const;
+	bool IsSelectedManagerValid() const;
+	void RefreshSelectionOptions();
 
 	bool RefreshAvailableWorlds();
 	bool RefreshAvailableManagers();
@@ -145,7 +169,7 @@ private:
 
 	static constexpr double MemorySnapshotInterval = 1.0;
 
-	void RefreshMemorySnapshot();
+	void RefreshMemorySnapshot(bool bForce = false);
 
 	void InvalidateMemorySnapshot();
 };
