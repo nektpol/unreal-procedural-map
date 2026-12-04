@@ -19,6 +19,8 @@ void FPWGMonitorSession::Initialize()
 
 	bInitialized = true;
 
+	FrameProfiler.Initialize();
+
 	PostPIEStartedHandle = FEditorDelegates::PostPIEStarted.AddRaw(this, &FPWGMonitorSession::HandlePIEStarted);
 	PrePIEEndedHandle = FEditorDelegates::PrePIEEnded.AddRaw(this, &FPWGMonitorSession::HandlePIEEnded);
 	PausePIEHandle = FEditorDelegates::PausePIE.AddRaw(this, &FPWGMonitorSession::HandlePIEPaused);
@@ -60,6 +62,8 @@ void FPWGMonitorSession::Shutdown()
 
 	StopSession();
 
+	FrameProfiler.Shutdown();
+
 	OnSessionUpdated.Clear();
 	OnSelectionOptionsChanged.Clear();
 }
@@ -83,6 +87,10 @@ void FPWGMonitorSession::HandlePIEPaused(bool bIsSimulating)
 
 	SessionState = EPWGMonitorSessionState::Paused;
 
+	FrameProfiler.PauseRecording();
+
+	FrameProfiler.BuildSnapshot(FrameSnapshot);
+
 	RefreshSnapshot();
 
 	OnSessionUpdated.Broadcast();
@@ -96,6 +104,10 @@ void FPWGMonitorSession::HandlePIEResumed(bool bIsSimulating)
 	}
 
 	SessionState = EPWGMonitorSessionState::Running;
+
+	FrameProfiler.ResumeRecording();
+
+	FrameProfiler.BuildSnapshot(FrameSnapshot);
 
 	OnSessionUpdated.Broadcast();
 }
@@ -122,6 +134,10 @@ void FPWGMonitorSession::StartSession()
 
 	InvalidateSnapshot();
 
+	FrameProfiler.StartRecording();
+
+	FrameProfiler.BuildSnapshot(FrameSnapshot);
+
 	RefreshAvailableWorlds();
 	RefreshAvailableManagers();
 	RefreshSnapshot();
@@ -136,6 +152,10 @@ void FPWGMonitorSession::StopSession()
 	{
 		FinalSessionDuration = GetSessionDuration();
 	}
+
+	FrameProfiler.StopRecording();
+
+	FrameProfiler.BuildSnapshot(FrameSnapshot);
 
 	SessionState = EPWGMonitorSessionState::Inactive;
 
@@ -371,6 +391,8 @@ bool FPWGMonitorSession::Tick(float DeltaTime)
 
 	RefreshSnapshot();
 
+	FrameProfiler.BuildSnapshot(FrameSnapshot);
+
 	OnSessionUpdated.Broadcast();
 
 	return true;
@@ -421,4 +443,23 @@ TSharedPtr<FPWGMonitorManagerEntry> FPWGMonitorSession::GetSelectedManager() con
 const FTerrainDebugSnapshot& FPWGMonitorSession::GetSnapshot() const
 {
 	return Snapshot;
+}
+
+const FPWGFrameProfilingSnapshot& FPWGMonitorSession::GetFrameSnapshot() const
+{
+	return FrameSnapshot;
+}
+
+const FPWGFrameProfiler& FPWGMonitorSession::GetFrameProfiler() const
+{
+	return FrameProfiler;
+}
+
+void FPWGMonitorSession::SetHitchThreshold(double ThresholdMs)
+{
+	FrameProfiler.SetHitchThreshold(ThresholdMs);
+
+	FrameProfiler.BuildSnapshot(FrameSnapshot);
+
+	OnSessionUpdated.Broadcast();
 }

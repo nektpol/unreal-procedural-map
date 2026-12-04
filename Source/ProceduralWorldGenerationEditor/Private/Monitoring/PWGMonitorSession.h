@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Containers/Ticker.h"
+#include "Profiling/PWGFrameProfiler.h"
 #include "Debug/TerrainDebugSnapshot.h"
 
 class ATerrainManager;
@@ -35,6 +36,10 @@ class FPWGMonitorSession
 public:
 	void Initialize();
 	void Shutdown();
+	
+	const FPWGFrameProfilingSnapshot& GetFrameSnapshot() const;
+	const FPWGFrameProfiler& GetFrameProfiler() const;
+	void SetHitchThreshold(double ThresholdMs);
 
 	EPWGMonitorSessionState GetSessionState() const;
 
@@ -65,6 +70,8 @@ public:
 
 private:
 	EPWGMonitorSessionState SessionState = EPWGMonitorSessionState::Inactive;
+	FPWGFrameProfiler FrameProfiler;
+	FPWGFrameProfilingSnapshot FrameSnapshot;
 
 	TArray<TSharedPtr<FPWGMonitorWorldEntry>> AvailableWorlds;
 	TArray<TSharedPtr<FPWGMonitorManagerEntry>> AvailableManagers;

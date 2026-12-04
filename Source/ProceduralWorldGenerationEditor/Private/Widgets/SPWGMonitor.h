@@ -37,26 +37,22 @@ private:
 	TSharedRef<SWidget> BuildToolbar();
 	TSharedRef<SWidget> BuildContent();
 	TSharedRef<SWidget> BuildFooter();
-
 	TSharedRef<SWidget> GenerateWorldOption(TSharedPtr<FPWGMonitorWorldEntry> Entry) const;
-
 	TSharedRef<SWidget> GenerateManagerOption(TSharedPtr<FPWGMonitorManagerEntry> Entry) const;
 
 	void HandleWorldSelectionChanged(TSharedPtr<FPWGMonitorWorldEntry> Entry, ESelectInfo::Type SelectInfo);
-
 	void HandleManagerSelectionChanged(TSharedPtr<FPWGMonitorManagerEntry> Entry, ESelectInfo::Type SelectInfo);
-
 	void HandleSessionUpdated();
-
 	void HandleSelectionOptionsChanged();
 
 	FText GetSelectedWorldText() const;
 	FText GetSelectedManagerText() const;
-
 	FText GetSessionStatusText() const;
 	FSlateColor GetSessionStatusColor() const;
-
 	FText GetSessionDurationText() const;
-
 	FText GetContentText() const;
+	
+	FString BuildFrameStatisticsText() const;
+	FString BuildHitchStatisticsText() const;
+	FString BuildTerrainStatisticsText() const;
 };

@@ -360,52 +360,172 @@ FText SPWGMonitor::GetSessionDurationText() const
 		Timespan.GetMinutes(),
 		Timespan.GetSeconds()));
 }
+
 FText SPWGMonitor::GetContentText() const
 {
-	if (!MonitorSession.IsValid() || !MonitorSession->IsSessionActive())
+	if (!MonitorSession.IsValid())
+	{
+		return LOCTEXT("NoMonitorSession", "No monitoring session available.");
+	}
+
+	const FPWGFrameProfilingSnapshot& Frame = MonitorSession->GetFrameSnapshot();
+
+	if (!MonitorSession->IsSessionActive() && Frame.TotalFrames == 0)
 	{
 		return LOCTEXT("NoSession", "Start a PIE session to monitor terrain generation.");
 	}
 
-	if (!MonitorSession->HasValidSnapshot())
+	FString Text;
+
+	if (!MonitorSession->IsSessionActive())
 	{
-		return LOCTEXT("NoTerrainData", "No terrain manager data available.");
+		Text += TEXT("LAST COMPLETED SESSION\n\n");
+	}
+
+	Text += BuildFrameStatisticsText();
+
+	Text += TEXT("\n");
+
+	Text += BuildHitchStatisticsText();
+
+	if (MonitorSession->IsSessionActive())
+	{
+		Text += TEXT("\n");
+
+		Text += BuildTerrainStatisticsText();
+	}
+
+	return FText::FromString(Text);
+}
+
+FString SPWGMonitor::BuildFrameStatisticsText() const
+{
+	if (!MonitorSession.IsValid())
+	{
+		return FString();
+	}
+
+	const FPWGFrameProfilingSnapshot& Frame = MonitorSession->GetFrameSnapshot();
+
+	FString Text = TEXT("FRAME PERFORMANCE\n\n");
+
+	if (Frame.TotalFrames == 0)
+	{
+		Text += TEXT("No frame measurements available.\n");
+
+		return Text;
+	}
+
+	Text += FString::Printf(TEXT("Recent FPS: %.1f\n"), Frame.RecentAverageFPS);
+
+	Text += FString::Printf(TEXT("Average FPS: %.1f\n\n"), Frame.AverageFPS);
+
+	Text += FString::Printf(TEXT("Last frame: %.3f ms\n"), Frame.LastFrameTimeMs);
+
+	Text += FString::Printf(TEXT("Recent average: %.3f ms\n"), Frame.RecentAverageFrameTimeMs);
+
+	Text += FString::Printf(TEXT("Session average: %.3f ms\n"), Frame.AverageFrameTimeMs);
+
+	Text += FString::Printf(TEXT("Minimum: %.3f ms\n"), Frame.MinFrameTimeMs);
+
+	Text += FString::Printf(TEXT("Maximum: %.3f ms\n\n"), Frame.MaxFrameTimeMs);
+
+	Text += FString::Printf(TEXT("Recorded frames: %llu\n"), static_cast<unsigned long long>(Frame.TotalFrames));
+
+	Text += FString::Printf(TEXT("Stored frames: %d\n"), Frame.StoredFrames);
+
+	return Text;
+}
+
+FString SPWGMonitor::BuildHitchStatisticsText() const
+{
+	if (!MonitorSession.IsValid())
+	{
+		return FString();
+	}
+
+	const FPWGFrameProfilingSnapshot& Frame = MonitorSession->GetFrameSnapshot();
+
+	FString Text = TEXT("HITCH DETECTION\n\n");
+
+	Text += FString::Printf(TEXT("Threshold: %.1f ms\n"), Frame.HitchThresholdMs);
+
+	Text += FString::Printf(TEXT("Total hitches: %llu\n"), static_cast<unsigned long long>(Frame.TotalHitches));
+
+	Text += FString::Printf(TEXT("Hitch percentage: %.3f%%\n"), Frame.GetHitchPercentage());
+
+	Text += FString::Printf(TEXT("Total hitch time: %.3f ms\n"), Frame.TotalHitchTimeMs);
+
+	Text += FString::Printf(TEXT("Stored hitches: %d\n\n"), Frame.StoredHitches);
+
+	if (Frame.TotalHitches > 0)
+	{
+		Text += FString::Printf(TEXT("Last hitch: %.3f ms\n"), Frame.LastHitchTimeMs);
+
+		Text += FString::Printf(TEXT("Maximum hitch: %.3f ms\n"), Frame.MaxHitchTimeMs);
+
+		Text += FString::Printf(TEXT("Last hitch frame: %llu\n"), static_cast<unsigned long long>(Frame.LastHitchFrameNumber));
+	}
+	else
+	{
+		Text += TEXT("No hitches detected.\n");
+	}
+
+	return Text;
+}
+
+FString SPWGMonitor::BuildTerrainStatisticsText() const
+{
+	if (!MonitorSession.IsValid() || !MonitorSession->HasValidSnapshot())
+	{
+		return TEXT("TERRAIN OVERVIEW\n\nNo terrain manager data available.\n");
 	}
 
 	const FTerrainDebugSnapshot& Snapshot = MonitorSession->GetSnapshot();
+
 	const FTerrainDebugSchedulerData& Scheduler = Snapshot.SchedulerData;
 
 	FString Text = TEXT("TERRAIN OVERVIEW\n\n");
 
 	Text += FString::Printf(TEXT("Assigned chunks: %d\n"), Snapshot.AssignedChunkCount);
+
 	Text += FString::Printf(TEXT("Visible chunks: %d\n"), Snapshot.VisibleChunkCount);
+
 	Text += FString::Printf(TEXT("Pooled chunks: %d\n\n"), Snapshot.PooledChunkCount);
 
 	Text += TEXT("TERRAIN READINESS\n\n");
 
 	Text += FString::Printf(TEXT("Noise ready: %d\n"), Snapshot.NoiseReadyChunkCount);
+
 	Text += FString::Printf(TEXT("Visual ready: %d\n"), Snapshot.VisualReadyChunkCount);
+
 	Text += FString::Printf(TEXT("Collision ready: %d\n\n"), Snapshot.CollisionReadyChunkCount);
 
 	Text += TEXT("GENERATION SCHEDULER\n\n");
 
 	Text += FString::Printf(TEXT("Pending noise tasks: %d\n"), Scheduler.PendingNoiseTasks);
+
 	Text += FString::Printf(TEXT("Pending mesh tasks: %d\n"), Scheduler.PendingMeshTasks);
+
 	Text += FString::Printf(TEXT("Pending collision tasks: %d\n\n"), Scheduler.PendingCollisionTasks);
 
 	Text += FString::Printf(TEXT("Outstanding noise tasks: %d\n"), Scheduler.ActiveNoiseTasks);
+
 	Text += FString::Printf(TEXT("Outstanding mesh tasks: %d\n"), Scheduler.ActiveMeshTasks);
-	Text += FString::Printf(TEXT("Outstanding collision tasks: %d\n"), Scheduler.ActiveCollisionTasks);
+
+	Text += FString::Printf(TEXT("Outstanding collision tasks: %d\n\n"), Scheduler.ActiveCollisionTasks);
 
 	Text += FString::Printf(TEXT("Completed results: %d\n\n"), Scheduler.CompletedResults);
 
 	Text += TEXT("STREAMING\n\n");
 
 	Text += FString::Printf(TEXT("Streaming sources: %d\n"), Snapshot.StreamingSourceCount);
-	Text += FString::Printf(TEXT("Required chunks: %d\n"), Snapshot.StreamingRequirementCount);
-	Text += FString::Printf(TEXT("Readiness requests: %d"), Snapshot.ReadinessRequestCount);
 
-	return FText::FromString(Text);
+	Text += FString::Printf(TEXT("Required chunks: %d\n"), Snapshot.StreamingRequirementCount);
+
+	Text += FString::Printf(TEXT("Readiness requests: %d\n"), Snapshot.ReadinessRequestCount);
+
+	return Text;
 }
 
 
