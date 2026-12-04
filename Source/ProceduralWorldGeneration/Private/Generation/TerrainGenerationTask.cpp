@@ -1,6 +1,7 @@
 // Developed by Neko Creative Technologies
 
 #include "Generation/TerrainGenerationTask.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "Async/Async.h"
 #include "HAL/PlatformTime.h"
@@ -42,6 +43,7 @@ void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float Ce
 
 void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FTerrainTrackedNoiseMapPtr)> Callback, FTerrainProfilingContext ProfilingContext)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseDispatch);
 	const double DispatchTime = ProfilingContext.IsValid()
 		? FPlatformTime::Seconds()
 		: 0.0;
@@ -51,6 +53,7 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 	Async(EAsyncExecution::ThreadPool,
 		[Width, Height, Parameters, DispatchTime, ProfilingContext, Callback = MoveTemp(Callback)]() mutable
 		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseWorker);
 			if (DispatchTime > 0.0 && ProfilingContext.IsValid())
 			{
 				ProfilingContext.RecordDuration(
@@ -63,10 +66,11 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 				? FPlatformTime::Seconds()
 				: 0.0;
 
-			FNoiseMap NoiseMap = FNoiseMap::GenerateNoiseMap(
-				Width,
-				Height,
-				Parameters);
+			FNoiseMap NoiseMap = [&]() -> FNoiseMap
+			{
+				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseGeneration);
+				return FNoiseMap::GenerateNoiseMap(Width, Height, Parameters);
+			}();
 
 			const double GenerationEndTime = GenerationStartTime > 0.0
 				? FPlatformTime::Seconds()
@@ -91,6 +95,7 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 			AsyncTask(ENamedThreads::GameThread,
 				[Payload = MoveTemp(Payload), Callback = MoveTemp(Callback), ProfilingContext, GenerationEndTime]() mutable
 				{
+					TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseDeliveryCallback);
 					if (GenerationEndTime > 0.0 && ProfilingContext.IsValid())
 					{
 						ProfilingContext.RecordDuration(
@@ -111,6 +116,7 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 
 void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionDispatch);
 	ProfilingContext.LOD = LevelOfDetail;
 
 	const ETerrainProfilingOperation WorkerWaitOperation = bCollisionMesh
@@ -148,6 +154,7 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 	Async(EAsyncExecution::ThreadPool,
 		[InputPayload = MoveTemp(InputPayload), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, ResultMemoryCategory, Callback = MoveTemp(Callback)]() mutable
 		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionWorker);
 			if (DispatchTime > 0.0 && ProfilingContext.IsValid())
 			{
 				ProfilingContext.RecordDuration(
@@ -160,12 +167,16 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 				? FPlatformTime::Seconds()
 				: 0.0;
 
-			FTerrainMeshData MeshData(
-				InputPayload->GetData(),
-				CellSize,
-				HeightMultiplier,
-				HeightCurve,
-				LevelOfDetail);
+			FTerrainMeshData MeshData = [&]() -> FTerrainMeshData
+			{
+				if (GenerationOperation == ETerrainProfilingOperation::CollisionGeneration)
+				{
+					TRACE_CPUPROFILER_EVENT_SCOPE(PWG_CollisionGeneration);
+					return FTerrainMeshData(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
+				}
+				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshGeneration);
+				return FTerrainMeshData(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
+			}();
 
 			const double GenerationEndTime = GenerationStartTime > 0.0
 				? FPlatformTime::Seconds()
@@ -190,6 +201,7 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 			AsyncTask(ENamedThreads::GameThread,
 				[ResultPayload = MoveTemp(ResultPayload), Callback = MoveTemp(Callback), ProfilingContext, GenerationEndTime, DeliveryOperation]() mutable
 				{
+					TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionDeliveryCallback);
 					if (GenerationEndTime > 0.0 && ProfilingContext.IsValid())
 					{
 						ProfilingContext.RecordDuration(

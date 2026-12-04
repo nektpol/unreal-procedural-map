@@ -1,5 +1,6 @@
 // Developed by Neko Creative Technologies
 #include "Recording/PWGSessionRecorder.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "HAL/RunnableThread.h"
 #include "HAL/Event.h"
@@ -245,6 +246,7 @@ uint32 FPWGSessionRecorder::Run()
 			continue;
 		}
 		if (!bDirectoryReady) continue;
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ExportWriteBatch);
 		for (const auto& Pair : Batch.Files)
 		{
 			const FString Path = Directory / Pair.Key;
@@ -278,6 +280,7 @@ uint32 FPWGSessionRecorder::Run()
 
 void FPWGSessionRecorder::Wait()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ExportWaitForWriter);
 	if (!WriterThread) return;
 	{
 		FScopeLock Lock(&QueueLock);
@@ -333,6 +336,7 @@ void FPWGSessionRecorder::Capture(const FPWGFrameProfiler& FrameProfiler, const 
 	bool bTimingEpochValid, bool bFinal, const FTerrainRequestSnapshot* FinalRequests,
 	const TArray<FTerrainRequestRecord>* FinalRequestRecords)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ExportCollectAndSerialize);
 	check(IsInGameThread());
 	const double CaptureStart = FPlatformTime::Seconds();
 	const auto Relative = [this](double Time) { return ExportNumber(Time - StartSeconds); };
@@ -529,6 +533,7 @@ FString FPWGSessionRecorder::BuildSummaryJson(const FPWGMonitorCompletedRecordin
 
 void FPWGSessionRecorder::Finish(const FPWGMonitorCompletedRecording& Recording)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ExportFinalize);
 	check(IsInGameThread());
 	Event(TEXT("RecordingStopped"));
 	FFileBatch Final;

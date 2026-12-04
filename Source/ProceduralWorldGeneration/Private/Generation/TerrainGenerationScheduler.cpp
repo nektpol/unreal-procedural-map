@@ -1,6 +1,7 @@
 // Developed by Neko Creative Technologies
 
 #include "Generation/TerrainGenerationScheduler.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "CoreGlobals.h"
 #include "HAL/PlatformTime.h"
 #include "Profiling/TerrainProfilingScope.h"
@@ -63,6 +64,7 @@ void FTerrainGenerationScheduler::SetRequestTracker(const FTerrainRequestTracker
 
 void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask, int32 LOD)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerEnqueue);
 	check(IsInGameThread());
 
 	const int32 Index = static_cast<int32>(Type);
@@ -107,6 +109,7 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const
 
 void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerResultArrival);
 	check(IsInGameThread());
 
 	if (!IsRequestValid || !IsRequestValid())
@@ -172,6 +175,7 @@ void FTerrainGenerationScheduler::SetSubmissionBudget(int32 MaxSubmissions, doub
 
 int32 FTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTaskType Type, const TArray<FQueuedTask>& Queue) const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerTaskSelection);
 	PWG_PROFILE_SCOPE(Profiler, SchedulerTaskSelection);
 
 	int32 BestIndex = INDEX_NONE;
@@ -208,6 +212,7 @@ int32 FTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTas
 
 void FTerrainGenerationScheduler::Pump()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerPump);
 	PWG_PROFILE_SCOPE(Profiler, SchedulerPump);
 
 	check(IsInGameThread());
@@ -226,6 +231,7 @@ void FTerrainGenerationScheduler::Pump()
 
 void FTerrainGenerationScheduler::ProcessCompletedResults()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_CompletedResultsProcessing);
 	PWG_PROFILE_SCOPE(Profiler, CompletedResultsProcessing);
 
 	check(IsInGameThread());
@@ -305,6 +311,7 @@ void FTerrainGenerationScheduler::ProcessCompletedResults()
 
 void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerProcessQueue);
 	const int32 Index = static_cast<int32>(Type);
 
 	TArray<FQueuedTask>& Queue = Queues[Index];
@@ -360,6 +367,7 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 
 void FTerrainGenerationScheduler::OnTaskCompleted(ETerrainGenerationTaskType Type)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerCompletion);
 	check(IsInGameThread());
 
 	const int32 Index = static_cast<int32>(Type);
@@ -375,6 +383,7 @@ void FTerrainGenerationScheduler::OnTaskCompleted(ETerrainGenerationTaskType Typ
 
 void FTerrainGenerationScheduler::ClearPendingTasks()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerClearPending);
 	check(IsInGameThread());
 
 	TGuardValue<bool> PumpGuard(bIsPumping, true);
@@ -449,6 +458,7 @@ void FTerrainGenerationScheduler::SetPriorityProvider(FPriorityProvider InPriori
 
 int32 FTerrainGenerationScheduler::FindHighestPriorityCompletedResult() const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerTaskSelection);
 	PWG_PROFILE_SCOPE(Profiler, SchedulerTaskSelection);
 
 	int32 BestIndex = INDEX_NONE;
@@ -485,6 +495,7 @@ int32 FTerrainGenerationScheduler::FindHighestPriorityCompletedResult() const
 
 void FTerrainGenerationScheduler::DiscardInvalidCompletedResults()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerDiscardCompleted);
 	check(IsInGameThread());
 
 	TArray<FCompletion> DiscardedCompletions;
@@ -527,7 +538,29 @@ void FTerrainGenerationScheduler::ApplyProfiledResult(ETerrainGenerationTaskType
 	const bool bMeasure = ProfilingContext.IsValid();
 	const double StartTime = bMeasure ? FPlatformTime::Seconds() : 0.0;
 
-	const ETerrainRequestOutcome Outcome = ApplyResult();
+	const ETerrainRequestOutcome Outcome = [&]() -> ETerrainRequestOutcome
+	{
+		switch (Type)
+		{
+		case ETerrainGenerationTaskType::Noise:
+			{
+				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseSubmission);
+				return ApplyResult();
+			}
+		case ETerrainGenerationTaskType::Mesh:
+			{
+				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshSubmission);
+				return ApplyResult();
+			}
+		case ETerrainGenerationTaskType::Collision:
+			{
+				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_CollisionSubmission);
+				return ApplyResult();
+			}
+		default:
+			return ApplyResult();
+		}
+	}();
 
 	if (bMeasure)
 	{

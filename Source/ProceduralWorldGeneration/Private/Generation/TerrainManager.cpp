@@ -2,6 +2,8 @@
 
 
 #include "Generation/TerrainManager.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/MiscTrace.h"
 
 #include "EngineUtils.h"
 #include "HAL/PlatformTime.h"
@@ -29,6 +31,7 @@ ATerrainManager::ATerrainManager()
 
 void ATerrainManager::BeginPlay()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ManagerBeginPlay);
 	Super::BeginPlay();
 	
 	if (bProfileOnBeginPlay)
@@ -62,6 +65,7 @@ void ATerrainManager::BeginPlay()
 
 void ATerrainManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ManagerEndPlay);
 	StopProfiling();
 	TerrainProfiler.Reset();
 	TerrainRequestTracker.Reset();
@@ -106,6 +110,7 @@ void ATerrainManager::Tick(float DeltaSeconds)
 
 void ATerrainManager::GenerateTerrainChunks()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TerrainGeneration);
 	PWG_PROFILE_SCOPE(TerrainProfiler, TerrainGeneration);
 	InitializeLODSettings();
 
@@ -119,6 +124,7 @@ void ATerrainManager::GenerateTerrainChunks()
 
 void ATerrainManager::UpdateTerrain()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TerrainUpdate);
 	PWG_PROFILE_SCOPE(TerrainProfiler, TerrainUpdate);
 	
 	InitializeGenerationScheduler();
@@ -151,6 +157,7 @@ void ATerrainManager::EnsureChunkExists(const FIntPoint& ChunkCoord)
 		return;
 	}
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkAssignment);
 	PWG_PROFILE_CHUNK_SCOPE(TerrainProfiler, ChunkAssignment, ChunkCoord, INDEX_NONE, 0);
 
 	ATerrainChunk* Chunk = AcquireChunk(ChunkCoord);
@@ -167,6 +174,7 @@ void ATerrainManager::EnsureChunkExists(const FIntPoint& ChunkCoord)
 
 void ATerrainManager::GenerateMissingChunks()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MissingChunksGeneration);
 	PWG_PROFILE_SCOPE(TerrainProfiler, MissingChunksGeneration);
 	
 	if (!GetWorld())
@@ -205,6 +213,7 @@ void ATerrainManager::GenerateMissingChunks()
 
 void ATerrainManager::ClearTerrainChunks()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TerrainClear);
 	PWG_PROFILE_SCOPE(TerrainProfiler, TerrainClear);
 
 	if (!GetWorld())
@@ -212,6 +221,7 @@ void ATerrainManager::ClearTerrainChunks()
 		return;
 	}
 
+	TRACE_BOOKMARK(TEXT("PWG TerrainClear.Begin manager=%s"), *GetPathName());
 	if (GenerationScheduler.IsValid())
 	{
 		GenerationScheduler->ClearPendingTasks();
@@ -220,6 +230,7 @@ void ATerrainManager::ClearTerrainChunks()
 	TArray<ATerrainChunk*> ChunksToDestroy;
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkDiscovery);
 		PWG_PROFILE_SCOPE(TerrainProfiler, ChunkDiscovery);
 
 		for (TActorIterator<ATerrainChunk> It(GetWorld()); It; ++It)
@@ -233,6 +244,7 @@ void ATerrainManager::ClearTerrainChunks()
 
 	for (ATerrainChunk* Chunk : ChunksToDestroy)
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkDestruction);
 		PWG_PROFILE_CHUNK_SCOPE(TerrainProfiler, ChunkDestruction, Chunk->GetChunkCoordinate(), Chunk->GetCurrentLOD(), 0);
 
 		Chunk->Destroy();
@@ -241,6 +253,7 @@ void ATerrainManager::ClearTerrainChunks()
 	TerrainMap.Empty();
 	ChunkPool.Empty();
 	LastFrameVisibleTerrainChunks.Empty();
+	TRACE_BOOKMARK(TEXT("PWG TerrainClear.End manager=%s"), *GetPathName());
 }
 
 FIntPoint ATerrainManager::GetChunkCoordinate(const FVector& WorldLocation) const
@@ -388,6 +401,7 @@ FGuid ATerrainManager::RequestAreaReadiness(const FVector& WorldLocation, float 
 
 void ATerrainManager::UpdateReadinessRequests()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ReadinessUpdate);
 	PWG_PROFILE_SCOPE(TerrainProfiler, ReadinessUpdate);
 	
 	if (ReadinessRequests.IsEmpty() || bProcessingReadinessRequests)
@@ -442,6 +456,7 @@ bool ATerrainManager::CancelAreaReadinessRequest(const FGuid& RequestID)
 
 void ATerrainManager::UpdateChunkVisibility()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkVisibilityUpdate);
 	PWG_PROFILE_SCOPE(TerrainProfiler, ChunkVisibilityUpdate);
 	
 	const FVector2D ViewerPosition(PawnLocation.X, PawnLocation.Y);
@@ -551,6 +566,7 @@ void ATerrainManager::ReleaseChunk(ATerrainChunk* Chunk)
 		return;
 	}
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkRelease);
 	PWG_PROFILE_CHUNK_SCOPE(TerrainProfiler, ChunkRelease, Chunk->GetChunkCoordinate(), Chunk->GetCurrentLOD(), 0);
 
 	Chunk->ResetChunk();
@@ -564,6 +580,7 @@ void ATerrainManager::ReleaseChunk(ATerrainChunk* Chunk)
 
 void ATerrainManager::RecycleDistantChunks()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkRecycling);
 	PWG_PROFILE_SCOPE(TerrainProfiler, ChunkRecycling);
 	
 	for (auto It = TerrainMap.CreateIterator(); It; ++It)
@@ -589,6 +606,7 @@ void ATerrainManager::RecycleDistantChunks()
 
 ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkAcquisition);
 	PWG_PROFILE_CHUNK_SCOPE(TerrainProfiler, ChunkAcquisition, ChunkCoord, INDEX_NONE, 0);
 
 	const FVector ChunkLocation = GetChunkWorldLocation(ChunkCoord);
@@ -620,6 +638,7 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 	}
 	else
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkSpawn);
 		PWG_PROFILE_CHUNK_SCOPE(TerrainProfiler, ChunkSpawn, ChunkCoord, INDEX_NONE, 0);
 
 		FActorSpawnParameters SpawnParameters;
@@ -819,6 +838,7 @@ bool ATerrainManager::TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocatio
 
 bool ATerrainManager::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_LoadedSurfaceEvaluation);
 	PWG_PROFILE_SCOPE(TerrainProfiler, LoadedSurfaceEvaluation);
 
 	OutSurfaceData = FTerrainSurfaceData();
@@ -859,6 +879,7 @@ bool ATerrainManager::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation
 
 bool ATerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ProceduralSurfaceEvaluation);
 	PWG_PROFILE_SCOPE(TerrainProfiler, ProceduralSurfaceEvaluation);
 
 	OutSurfaceData = FTerrainSurfaceData();
@@ -992,6 +1013,7 @@ bool ATerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& WorldLoc
 
 bool ATerrainManager::TryGetOrEvaluateTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SurfaceEvaluation);
 	PWG_PROFILE_SCOPE(TerrainProfiler, SurfaceEvaluation);
 
 	if (TryGetTerrainSurfaceData(WorldLocation, OutSurfaceData))
@@ -1139,6 +1161,7 @@ void ATerrainManager::AddStreamingRequirements(const FTerrainStreamingSource& So
 
 void ATerrainManager::UpdateStreamingRequirements()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_StreamingRequirementsUpdate);
 	PWG_PROFILE_SCOPE(TerrainProfiler, StreamingRequirementsUpdate);
 	
 	if (!bStreamingRequirementsDirty)
@@ -1197,6 +1220,7 @@ FBox2D ATerrainManager::GetChunkBounds(const FIntPoint& ChunkCoord) const
 
 void ATerrainManager::CleanupInvalidStreamingSources()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_StreamingSourceCleanup);
 	PWG_PROFILE_SCOPE(TerrainProfiler, StreamingSourceCleanup);
 	
 	for (auto It = StreamingSourceOwners.CreateIterator(); It; ++It)
@@ -1239,6 +1263,7 @@ void ATerrainManager::BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) con
 {
 	check(IsInGameThread());
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_DebugSnapshotCreation);
 	PWG_PROFILE_SCOPE(TerrainProfiler, DebugSnapshotCreation);
 
 	OutSnapshot.ViewerLocation = PawnLocation;
@@ -1443,6 +1468,7 @@ void ATerrainManager::BuildMemorySnapshot(FTerrainMemorySnapshot& OutSnapshot) c
 {
 	check(IsInGameThread());
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MemorySnapshotCreation);
 	PWG_PROFILE_SCOPE(TerrainProfiler, MemorySnapshotCreation);
 
 	OutSnapshot.Reset();

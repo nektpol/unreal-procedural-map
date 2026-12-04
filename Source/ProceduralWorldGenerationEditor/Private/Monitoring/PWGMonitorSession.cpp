@@ -1,6 +1,9 @@
 // Developed by Neko Creative Technologies
 
 #include "Monitoring/PWGMonitorSession.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "ProfilingDebugging/MiscTrace.h"
+#include "ProfilingDebugging/CountersTrace.h"
 
 #include "Generation/TerrainManager.h"
 
@@ -10,6 +13,27 @@
 #include "EngineUtils.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/PlatformTLS.h"
+
+TRACE_DECLARE_INT_COUNTER(PWGRecordingActive, TEXT("PWG/Recording/Active"));
+TRACE_DECLARE_INT_COUNTER(PWGRecordingPaused, TEXT("PWG/Recording/Paused"));
+TRACE_DECLARE_INT_COUNTER(PWGAssignedChunks, TEXT("PWG/Streaming/AssignedChunks"));
+TRACE_DECLARE_INT_COUNTER(PWGPooledChunks, TEXT("PWG/Streaming/PooledChunks"));
+TRACE_DECLARE_INT_COUNTER(PWGVisibleChunks, TEXT("PWG/Streaming/VisibleChunks"));
+TRACE_DECLARE_INT_COUNTER(PWGNoiseReady, TEXT("PWG/Streaming/NoiseReady"));
+TRACE_DECLARE_INT_COUNTER(PWGVisualReady, TEXT("PWG/Streaming/VisualReady"));
+TRACE_DECLARE_INT_COUNTER(PWGCollisionReady, TEXT("PWG/Streaming/CollisionReady"));
+TRACE_DECLARE_INT_COUNTER(PWGPendingNoise, TEXT("PWG/Scheduler/SampledPendingNoise"));
+TRACE_DECLARE_INT_COUNTER(PWGPendingMesh, TEXT("PWG/Scheduler/SampledPendingMesh"));
+TRACE_DECLARE_INT_COUNTER(PWGPendingCollision, TEXT("PWG/Scheduler/SampledPendingCollision"));
+TRACE_DECLARE_INT_COUNTER(PWGOutstandingNoise, TEXT("PWG/Scheduler/SampledOutstandingNoise"));
+TRACE_DECLARE_INT_COUNTER(PWGOutstandingMesh, TEXT("PWG/Scheduler/SampledOutstandingMesh"));
+TRACE_DECLARE_INT_COUNTER(PWGOutstandingCollision, TEXT("PWG/Scheduler/SampledOutstandingCollision"));
+TRACE_DECLARE_INT_COUNTER(PWGCompletedResults, TEXT("PWG/Scheduler/SampledCompletedResults"));
+TRACE_DECLARE_INT_COUNTER(PWGMeasuredBytes, TEXT("PWG/Memory/SampledMeasuredBytes"));
+TRACE_DECLARE_INT_COUNTER(PWGResidentBytes, TEXT("PWG/Memory/SampledResidentBytes"));
+TRACE_DECLARE_INT_COUNTER(PWGAsyncBytes, TEXT("PWG/Memory/SampledAsyncBytes"));
+TRACE_DECLARE_INT_COUNTER(PWGTextureBytes, TEXT("PWG/Memory/SampledTextureEstimateBytes"));
+TRACE_DECLARE_FLOAT_COUNTER(PWGRecentFrameMs, TEXT("PWG/Frames/RecentAverageMs"));
 
 void FPWGMonitorSession::Initialize()
 {
@@ -87,6 +111,7 @@ void FPWGMonitorSession::Shutdown()
 
 void FPWGMonitorSession::HandlePIEStarted(bool bIsSimulating)
 {
+	TRACE_BOOKMARK(TEXT("PWG PIE.Started simulating=%d"), static_cast<int32>(bIsSimulating));
 	if (IsSessionActive())
 	{
 		StopSession(EPWGMonitorRecordingEndReason::PIEStarted);
@@ -98,6 +123,7 @@ void FPWGMonitorSession::HandlePIEStarted(bool bIsSimulating)
 
 void FPWGMonitorSession::HandlePIEEnded(bool bIsSimulating)
 {
+	TRACE_BOOKMARK(TEXT("PWG PIE.PreEnd simulating=%d"), static_cast<int32>(bIsSimulating));
 	bPendingAutomaticPIE = false;
 	bPIEEnding = true;
 	if (IsPIERecording())
@@ -116,6 +142,8 @@ void FPWGMonitorSession::HandlePIEPaused(bool bIsSimulating)
 
 	SessionState = EPWGMonitorSessionState::Paused;
 	if (ActiveExportRecorder) ActiveExportRecorder->Event(TEXT("PIEPaused"));
+	TRACE_BOOKMARK(TEXT("PWG PIEPaused id=%s relative_s=%.9f"), *RecordingInfo.RecordingID.ToString(), FPlatformTime::Seconds() - SessionStartTime);
+	TRACE_COUNTER_SET(PWGRecordingPaused, 1);
 
 	FrameProfiler.PauseRecording();
 
@@ -135,6 +163,8 @@ void FPWGMonitorSession::HandlePIEResumed(bool bIsSimulating)
 
 	SessionState = EPWGMonitorSessionState::Running;
 	if (ActiveExportRecorder) ActiveExportRecorder->Event(TEXT("PIEResumed"));
+	TRACE_BOOKMARK(TEXT("PWG PIEResumed id=%s relative_s=%.9f"), *RecordingInfo.RecordingID.ToString(), FPlatformTime::Seconds() - SessionStartTime);
+	TRACE_COUNTER_SET(PWGRecordingPaused, 0);
 
 	FrameProfiler.ResumeRecording();
 
@@ -145,6 +175,7 @@ void FPWGMonitorSession::HandlePIEResumed(bool bIsSimulating)
 
 bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MonitorStartSession);
 	check(IsInGameThread());
 	if (IsSessionActive() || !IsSelectedManagerValid())
 	{
@@ -154,6 +185,7 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 	ATerrainManager* Manager = SelectedManager->Manager.Get();
 	InvalidateSnapshot();
 	CompletedRecording.Reset();
+	TimelineHistory.Reset();
 	RecordingInfo.Reset();
 	RecordingInfo.RecordingID = FGuid::NewGuid();
 	RecordingInfo.Mode = Mode;
@@ -163,6 +195,9 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 	RecordingInfo.StartDateTime = FDateTime::UtcNow();
 	RecordingInfo.StartTimeSeconds = FPlatformTime::Seconds();
 	SessionStartTime = RecordingInfo.StartTimeSeconds;
+	TRACE_BOOKMARK(TEXT("PWG Recording.Start id=%s mode=%d relative_s=%.9f manager=%s"), *RecordingInfo.RecordingID.ToString(), static_cast<int32>(Mode), FPlatformTime::Seconds() - SessionStartTime, *RecordingInfo.ManagerPath);
+	TRACE_COUNTER_SET(PWGRecordingActive, 1);
+	TRACE_COUNTER_SET(PWGRecordingPaused, 0);
 	FinalSessionDuration = 0.0;
 
 	// Preserve BeginPlay terrain timing for automatic PIE recordings only.
@@ -183,6 +218,7 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 	{
 		SessionState = EPWGMonitorSessionState::Paused;
 		FrameProfiler.PauseRecording();
+		TRACE_COUNTER_SET(PWGRecordingPaused, 1);
 	}
 	FrameProfiler.BuildSnapshot(FrameSnapshot);
 	RefreshSnapshot();
@@ -198,6 +234,7 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 
 void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MonitorStopSession);
 	check(IsInGameThread());
 	if (!IsSessionActive())
 	{
@@ -228,7 +265,10 @@ void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
 	CompletedRecording.bHasRequestSnapshot = bHasValidRequestSnapshot;
 	RecordingInfo.EndTimeSeconds = FPlatformTime::Seconds();
 	RecordingInfo.EndDateTime = FDateTime::UtcNow();
+	TRACE_BOOKMARK(TEXT("PWG Recording.Stop id=%s reason=%d relative_s=%.9f"), *RecordingInfo.RecordingID.ToString(), static_cast<int32>(Reason), FPlatformTime::Seconds() - SessionStartTime);
 	CaptureExport(true, bFreshTerrain);
+	TRACE_COUNTER_SET(PWGRecordingActive, 0);
+	TRACE_COUNTER_SET(PWGRecordingPaused, 0);
 	RecordingRequestTracker.Reset();
 	RecordingInfo.EndReason = Reason;
 	RecordingInfo.bCompleted = true;
@@ -440,6 +480,7 @@ void FPWGMonitorSession::SelectManager(TSharedPtr<FPWGMonitorManagerEntry> Manag
 
 void FPWGMonitorSession::RefreshSnapshot()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MonitorRefreshSnapshot);
 	check(IsInGameThread());
 	if (!IsSessionActive() || !IsSelectedManagerValid())
 	{
@@ -453,6 +494,19 @@ void FPWGMonitorSession::RefreshSnapshot()
 	}
 	Manager->BuildDebugSnapshot(Snapshot);
 	LastTerrainSnapshotTime = FPlatformTime::Seconds();
+	TRACE_COUNTER_SET(PWGAssignedChunks, Snapshot.AssignedChunkCount);
+	TRACE_COUNTER_SET(PWGPooledChunks, Snapshot.PooledChunkCount);
+	TRACE_COUNTER_SET(PWGVisibleChunks, Snapshot.VisibleChunkCount);
+	TRACE_COUNTER_SET(PWGNoiseReady, Snapshot.NoiseReadyChunkCount);
+	TRACE_COUNTER_SET(PWGVisualReady, Snapshot.VisualReadyChunkCount);
+	TRACE_COUNTER_SET(PWGCollisionReady, Snapshot.CollisionReadyChunkCount);
+	TRACE_COUNTER_SET(PWGPendingNoise, Snapshot.SchedulerData.PendingNoiseTasks);
+	TRACE_COUNTER_SET(PWGPendingMesh, Snapshot.SchedulerData.PendingMeshTasks);
+	TRACE_COUNTER_SET(PWGPendingCollision, Snapshot.SchedulerData.PendingCollisionTasks);
+	TRACE_COUNTER_SET(PWGOutstandingNoise, Snapshot.SchedulerData.ActiveNoiseTasks);
+	TRACE_COUNTER_SET(PWGOutstandingMesh, Snapshot.SchedulerData.ActiveMeshTasks);
+	TRACE_COUNTER_SET(PWGOutstandingCollision, Snapshot.SchedulerData.ActiveCollisionTasks);
+	TRACE_COUNTER_SET(PWGCompletedResults, Snapshot.SchedulerData.CompletedResults);
 	bHasValidSnapshot = true;
 	RefreshMemorySnapshot();
 	if (RecordingProfiler.IsValid())
@@ -486,6 +540,7 @@ void FPWGMonitorSession::InvalidateSnapshot()
 
 bool FPWGMonitorSession::Tick(float DeltaTime)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MonitorTick);
 	check(IsInGameThread());
 	if (IsSessionActive() && !IsSelectedManagerValid())
 	{
@@ -599,6 +654,7 @@ const FTerrainProfilingSnapshot& FPWGMonitorSession::GetProfilingSnapshot() cons
 
 void FPWGMonitorSession::RefreshMemorySnapshot(bool bForce)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MonitorRefreshMemory);
 	check(IsInGameThread());
 
 	if (!IsSessionActive() || !SelectedManager.IsValid())
@@ -622,6 +678,10 @@ void FPWGMonitorSession::RefreshMemorySnapshot(bool bForce)
 	}
 
 	Manager->BuildMemorySnapshot(MemorySnapshot);
+	TRACE_COUNTER_SET(PWGMeasuredBytes, static_cast<int64>(MemorySnapshot.GetTotalMeasuredBytes()));
+	TRACE_COUNTER_SET(PWGResidentBytes, static_cast<int64>(MemorySnapshot.GetTotalResidentMeasuredBytes()));
+	TRACE_COUNTER_SET(PWGAsyncBytes, static_cast<int64>(MemorySnapshot.GetTotalAsyncBytes()));
+	TRACE_COUNTER_SET(PWGTextureBytes, static_cast<int64>(MemorySnapshot.GetTotalEstimatedTextureBytes()));
 
 	LastMemorySnapshotTime = CurrentTime;
 
@@ -718,6 +778,7 @@ void FPWGMonitorSession::SetAutomaticPIEEnabled(bool bEnabled)
 
 void FPWGMonitorSession::HandlePreBeginPIE(bool bIsSimulating)
 {
+	TRACE_BOOKMARK(TEXT("PWG PIE.PreBegin simulating=%d"), static_cast<int32>(bIsSimulating));
 	if (IsSessionActive())
 	{
 		StopSession(EPWGMonitorRecordingEndReason::PIEStarted);
@@ -790,12 +851,18 @@ const FPWGHitchCorrelationHistory& FPWGMonitorSession::GetHitchCorrelation() con
 
 void FPWGMonitorSession::HandleHitchRecorded(const FPWGHitchSample& Hitch)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MonitorCorrelateHitch);
 	check(IsInGameThread());
 	if (!IsSessionActive())
 	{
 		return;
 	}
 
+	// Emitted at detection, after the hitch interval has ended.
+	if (Hitch.Frame.DurationMs >= 250.0)
+	{
+		TRACE_BOOKMARK(TEXT("PWG SevereHitch id=%s frame=%llu duration_ms=%.3f start_s=%.9f end_s=%.9f marker_s=%.9f"), *RecordingInfo.RecordingID.ToString(), static_cast<unsigned long long>(Hitch.Frame.FrameNumber), Hitch.Frame.DurationMs, Hitch.Frame.StartTimeSeconds - SessionStartTime, Hitch.Frame.EndTimeSeconds - SessionStartTime, FPlatformTime::Seconds() - SessionStartTime);
+	}
 	const double CorrelationStart = FPlatformTime::Seconds();
 	const uint32 GameThreadID = FPlatformTLS::GetCurrentThreadId();
 	const bool bProfilerAvailable = RecordingProfiler.IsValid() && CorrelationRecordingToken != 0
@@ -845,6 +912,11 @@ void FPWGMonitorSession::HandleHitchRecorded(const FPWGHitchSample& Hitch)
 
 void FPWGMonitorSession::CaptureExport(bool bFinal, bool bFreshTerrain)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MonitorCaptureExport);
+	TRACE_COUNTER_SET(PWGRecentFrameMs, FrameSnapshot.RecentAverageFrameTimeMs);
+	// Collect compact graphs independently of writer availability.
+	if (bFreshTerrain && bHasValidSnapshot) TimelineHistory.CaptureTerrain(Snapshot, LastTerrainSnapshotTime, SessionStartTime);
+	if (bHasValidMemorySnapshot) TimelineHistory.CaptureMemory(MemorySnapshot, SessionStartTime);
 	if (!ActiveExportRecorder) return;
 	// The runtime snapshot exposes its monotonic start; reject changed/reset epochs.
 	const bool bSameTimingStart = bHasValidProfilingSnapshot && ProfilingSnapshot.StartTimeSeconds == ExportTimingStartSeconds;
@@ -877,4 +949,20 @@ FString FPWGMonitorSession::GetExportDirectory() const
 FString FPWGMonitorSession::GetExportStatusText() const
 {
 	return ExportRecorders.IsEmpty() ? FString() : ExportRecorders.Last()->GetStatusText();
+}
+
+void FPWGMonitorSession::CopyTimelineRequests(FTerrainRequestSnapshot& OutSnapshot, TArray<FTerrainRequestRecord>& OutRecords) const
+{
+	check(IsInGameThread());
+	OutSnapshot = FTerrainRequestSnapshot();
+	OutRecords.Reset();
+	if (IsSessionActive() && RecordingRequestTracker.IsValid())
+	{
+		RecordingRequestTracker->BuildSnapshot(OutSnapshot, &OutRecords);
+	}
+	else if (CompletedRecording.IsValid() && CompletedRecording.bHasRequestSnapshot)
+	{
+		OutSnapshot = CompletedRecording.RequestSnapshot;
+		OutRecords = CompletedRecording.RecentRequestRecords;
+	}
 }

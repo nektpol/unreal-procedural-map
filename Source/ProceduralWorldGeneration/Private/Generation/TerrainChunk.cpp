@@ -2,6 +2,7 @@
 
 
 #include "Generation/TerrainChunk.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "LogCategories.h"
 #include "ProceduralMeshComponent.h"
@@ -51,6 +52,7 @@ void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGener
 {
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkParameterAssignment);
 	PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkParameterAssignment, ChunkCoordinate, InGenerationParameters.LevelOfDetail, 0);
 
 	InvalidateGenerationRequests();
@@ -58,6 +60,7 @@ void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGener
 	GenerationParameters = InGenerationParameters;
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkNoiseDataRelease);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkNoiseDataRelease, ChunkCoordinate, CurrentLOD, 0);
 
 		NoiseMap = FNoiseMap();
@@ -101,6 +104,7 @@ void ATerrainChunk::GenerateChunk()
 			UTexture2D* NoiseTexture = nullptr;
 
 			{
+				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
 				PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
 
 				NoiseTexture = NoiseMap.GenerateTexture();
@@ -108,6 +112,7 @@ void ATerrainChunk::GenerateChunk()
 
 			if (IsValid(NoiseTexture))
 			{
+				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureMaterialAssignment);
 				PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureMaterialAssignment, ChunkCoordinate, CurrentLOD, 0);
 
 				NoiseMapMaterialInstance->SetTextureParameterValue(TEXT("Texture"), NoiseTexture);
@@ -147,11 +152,13 @@ void ATerrainChunk::ResetChunk()
 
 	const int32 PreviousLOD = CurrentLOD;
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkReset);
 	PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkReset, ChunkCoordinate, PreviousLOD, 0);
 
 	InvalidateGenerationRequests();
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkDebugTintClear);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkDebugTintClear, ChunkCoordinate, PreviousLOD, 0);
 
 		ClearDebugTint();
@@ -160,6 +167,7 @@ void ATerrainChunk::ResetChunk()
 	SetChunkVisible(false);
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkCollisionStateUpdate);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkCollisionStateUpdate, ChunkCoordinate, PreviousLOD, 0);
 
 		CollisionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -172,24 +180,28 @@ void ATerrainChunk::ResetChunk()
 	DesiredLOD = INDEX_NONE;
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkNoiseDataRelease);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkNoiseDataRelease, ChunkCoordinate, PreviousLOD, 0);
 
 		NoiseMap = FNoiseMap();
 	}
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkVisualMeshClear);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkVisualMeshClear, ChunkCoordinate, PreviousLOD, 0);
 
 		TerrainMesh->ClearAllMeshSections();
 	}
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkCollisionMeshClear);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkCollisionMeshClear, ChunkCoordinate, GenerationParameters.CollisionLOD, 0);
 
 		CollisionMesh->ClearAllMeshSections();
 	}
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkTextureRelease);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkTextureRelease, ChunkCoordinate, PreviousLOD, 0);
 
 		if (IsValid(TerrainMaterialInstance))
@@ -225,6 +237,7 @@ void ATerrainChunk::ApplyColoredTextureToMesh()
 	UTexture2D* TerrainTexture = nullptr;
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
 
 		TerrainTexture = UNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(
@@ -240,6 +253,7 @@ void ATerrainChunk::ApplyColoredTextureToMesh()
 	}
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureMaterialAssignment);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureMaterialAssignment, ChunkCoordinate, CurrentLOD, 0);
 
 		TerrainMaterialInstance->SetTextureParameterValue(TEXT("Texture"), TerrainTexture);
@@ -250,6 +264,7 @@ void ATerrainChunk::ApplyColoredTextureToMesh()
 
 void ATerrainChunk::InitializeMaterials()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkMaterialInitialization);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkMaterialInitialization, ChunkCoordinate, CurrentLOD, 0);
 
 	if (!IsValid(GenerationParameters.TerrainMaterial))
@@ -290,6 +305,7 @@ void ATerrainChunk::GeneratePlane()
 		return;
 	}
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_PlaneMeshCreation);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), PlaneMeshCreation, ChunkCoordinate, INDEX_NONE, 0);
 
 	const double HalfSize = GenerationParameters.GetChunkWorldSize() * 0.5;
@@ -360,6 +376,7 @@ void ATerrainChunk::SetChunkVisible(bool bVisible)
 		return;
 	}
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkVisibilityTransition);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkVisibilityTransition, ChunkCoordinate, CurrentLOD, 0);
 
 	TerrainMesh->SetVisibility(bVisible);
@@ -392,6 +409,7 @@ void ATerrainChunk::SetLOD(int32 NewLOD)
 		? GetTerrainProfiler()
 		: FTerrainProfilerPtr();
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkLODTransition);
 	PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkLODTransition, ChunkCoordinate, ValidLOD, 0);
 
 	if (NewLOD == INDEX_NONE)
@@ -540,6 +558,7 @@ bool ATerrainChunk::TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation
 
 void ATerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkEndPlay);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkEndPlay, ChunkCoordinate, CurrentLOD, 0);
 
 	InvalidateGenerationRequests();
@@ -693,6 +712,7 @@ ETerrainRequestOutcome ATerrainChunk::OnMeshDataReceived(const FTerrainMeshData&
 	}
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_VisualMeshSectionCreation);
 		PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), VisualMeshSectionCreation, ChunkCoordinate, CompletedLOD, 0);
 
 		TerrainMesh->CreateMeshSection(
@@ -729,6 +749,7 @@ void ATerrainChunk::SetCollisionRequired(bool bRequired)
 		? GetTerrainProfiler()
 		: FTerrainProfilerPtr();
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkCollisionStateUpdate);
 	PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkCollisionStateUpdate, ChunkCoordinate, GenerationParameters.CollisionLOD, 0);
 
 	bCollisionRequired = bNewCollisionRequired;
@@ -823,12 +844,14 @@ ETerrainRequestOutcome ATerrainChunk::OnCollisionDataReceived(const FTerrainMesh
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkCollisionStateUpdate);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkCollisionStateUpdate, ChunkCoordinate, GenerationParameters.CollisionLOD, 0);
 
 		CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	}
 
 	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_CollisionCooking);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, CollisionCooking, ChunkCoordinate, GenerationParameters.CollisionLOD, 0);
 
 		CollisionMesh->CreateMeshSection(
@@ -849,6 +872,7 @@ ETerrainRequestOutcome ATerrainChunk::OnCollisionDataReceived(const FTerrainMesh
 
 void ATerrainChunk::InvalidateGenerationRequests()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkRequestInvalidation);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkRequestInvalidation, ChunkCoordinate, CurrentLOD, 0);
 
 	++GenerationID;

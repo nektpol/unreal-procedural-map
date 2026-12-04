@@ -1,6 +1,8 @@
 // Developed by Neko Creative Technologies
 
 #include "Widgets/SPWGMonitor.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Widgets/SPWGHistoryPanel.h"
 
 #include "Styling/AppStyle.h"
 #include "Widgets/SBoxPanel.h"
@@ -250,7 +252,7 @@ namespace
 		return FReply::Handled();
 	}
 
-	const TCHAR* DashboardPageNames[] = { TEXT("Overview"), TEXT("Frames"), TEXT("Generation"), TEXT("Operations"), TEXT("Memory"), TEXT("Streaming"), TEXT("Recordings") };
+	const TCHAR* DashboardPageNames[] = { TEXT("Overview"), TEXT("Frames"), TEXT("Generation"), TEXT("Operations"), TEXT("Memory"), TEXT("Streaming"), TEXT("Recordings"), TEXT("History") };
 }
 
 
@@ -486,6 +488,7 @@ TSharedRef<SWidget> SPWGMonitor::BuildContent()
 
 void SPWGMonitor::SwitchPage(int32 Index)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_DashboardSwitchPage);
 	check(IsInGameThread());
 	if (!PageHost.IsValid() || Index < 0 || Index >= static_cast<int32>(UE_ARRAY_COUNT(DashboardPageNames))) return;
 	if (bPageBuilt && ActivePage == Index) return;
@@ -498,6 +501,7 @@ void SPWGMonitor::SwitchPage(int32 Index)
 
 void SPWGMonitor::RefreshPage()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_DashboardRefreshPage);
 	for (const TFunction<void()>& Refresh : PageRefreshers) Refresh();
 }
 
@@ -804,6 +808,14 @@ TSharedRef<SWidget> SPWGMonitor::BuildPage()
 			+ SHorizontalBox::Slot().AutoWidth().Padding(2.f)[SNew(SButton).Text(FText::FromString(TEXT("Open selected folder"))).IsEnabled_Lambda([Recordings]() { return !Recordings->GetSelectedKey().IsEmpty(); }).OnClicked_Lambda([Recordings]() { return OpenRecordingFolder(Recordings->GetSelectedKey()); })]
 		];
 		Note(TEXT("Saved directories can be opened here; loading older recordings into the live dashboard is not implemented in this step."));
+	}
+
+	else if (ActivePage == 7)
+	{
+		Heading(TEXT("Historical graphs"));
+		const auto HistoryPanel = SNew(SPWGHistoryPanel).MonitorSession(MonitorSession);
+		Body->AddSlot().AutoHeight()[HistoryPanel];
+		PageRefreshers.Add([HistoryPanel]() { HistoryPanel->Refresh(); });
 	}
 
 	return SNew(SBorder).Padding(12.f).BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))

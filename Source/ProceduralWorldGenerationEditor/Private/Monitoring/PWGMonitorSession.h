@@ -12,6 +12,7 @@
 #include "Profiling/TerrainProfiler.h"
 #include "Profiling/TerrainRequestTracker.h"
 #include "Recording/PWGSessionRecorder.h"
+#include "Profiling/PWGTimelineHistory.h"
 
 class ATerrainManager;
 class UWorld;
@@ -57,6 +58,8 @@ public:
 	const FPWGFrameProfiler& GetFrameProfiler() const;
 	const FPWGHitchCorrelationHistory& GetHitchCorrelation() const;
 	void SetHitchThreshold(double ThresholdMs);
+	const FPWGTimelineHistory& GetTimelineHistory() const { return TimelineHistory; }
+	void CopyTimelineRequests(FTerrainRequestSnapshot& OutSnapshot, TArray<FTerrainRequestRecord>& OutRecords) const;
 
 	EPWGMonitorSessionState GetSessionState() const;
 
@@ -103,6 +106,7 @@ public:
 private:
 	EPWGMonitorSessionState SessionState = EPWGMonitorSessionState::Inactive;
 	FPWGFrameProfiler FrameProfiler;
+	FPWGTimelineHistory TimelineHistory;
 	FPWGFrameProfilingSnapshot FrameSnapshot;
 
 	TArray<TSharedPtr<FPWGMonitorWorldEntry>> AvailableWorlds;
