@@ -13,8 +13,246 @@
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SSpinBox.h"
 #include "Misc/Timespan.h"
+#include "Widgets/Input/SSearchBox.h"
+#include "Widgets/Layout/SExpandableArea.h"
+#include "Widgets/Views/SListView.h"
+#include "Widgets/Views/SHeaderRow.h"
+#include "Widgets/Views/STableRow.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/Paths.h"
 
 #define LOCTEXT_NAMESPACE "SPWGMonitor"
+
+namespace
+{
+	struct FPWGDashboardCell
+	{
+		FString Text;
+		double Number = 0.0;
+		bool bNumeric = false;
+		bool bMissing = false;
+
+		FPWGDashboardCell() = default;
+		FPWGDashboardCell(const TCHAR* InText) : Text(InText) {}
+		FPWGDashboardCell(FString InText) : Text(MoveTemp(InText)) {}
+		bool operator==(const FPWGDashboardCell& Other) const
+		{
+			return Text == Other.Text && Number == Other.Number && bNumeric == Other.bNumeric && bMissing == Other.bMissing;
+		}
+	};
+
+	FPWGDashboardCell NumberCell(double Value, int32 Precision = 3)
+	{
+		FPWGDashboardCell Cell(Precision == 1 ? FString::Printf(TEXT("%.1f"), Value)
+			: (Precision == 4 ? FString::Printf(TEXT("%.4f"), Value) : FString::Printf(TEXT("%.3f"), Value)));
+		Cell.Number = Value;
+		Cell.bNumeric = true;
+		return Cell;
+	}
+
+	FPWGDashboardCell CountCell(uint64 Value)
+	{
+		FPWGDashboardCell Cell(FString::Printf(TEXT("%llu"), static_cast<unsigned long long>(Value)));
+		Cell.Number = static_cast<double>(Value);
+		Cell.bNumeric = true;
+		return Cell;
+	}
+
+	FPWGDashboardCell MissingCell()
+	{
+		FPWGDashboardCell Cell(TEXT("--"));
+		Cell.bMissing = true;
+		return Cell;
+	}
+
+	FPWGDashboardCell LODCell(int32 LOD)
+	{
+		return LOD == INDEX_NONE ? MissingCell() : CountCell(static_cast<uint64>(LOD));
+	}
+
+	FPWGDashboardCell MiBCell(uint64 Bytes)
+	{
+		return NumberCell(static_cast<double>(Bytes) / 1048576.0);
+	}
+
+	FPWGDashboardCell FlagCell(bool bValue) { return bValue ? TEXT("Yes") : TEXT("No"); }
+
+	struct FPWGDashboardRow
+	{
+		FString Key;
+		TArray<FPWGDashboardCell> Cells;
+		bool operator==(const FPWGDashboardRow& Other) const { return Key == Other.Key && Cells == Other.Cells; }
+	};
+
+	struct FPWGDashboardColumn
+	{
+		const TCHAR* Label;
+		float Width = 1.f;
+	};
+
+	using FPWGDashboardRowPtr = TSharedPtr<FPWGDashboardRow>;
+
+	class SPWGDashboardRow : public SMultiColumnTableRow<FPWGDashboardRowPtr>
+	{
+	public:
+		SLATE_BEGIN_ARGS(SPWGDashboardRow) {}
+			SLATE_ARGUMENT(FPWGDashboardRowPtr, Item)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& Args, const TSharedRef<STableViewBase>& Owner)
+		{
+			RowData = Args._Item;
+			FSuperRowType::Construct(FTableRowArgs().Padding(FMargin(4.f, 2.f)), Owner);
+		}
+
+		virtual TSharedRef<SWidget> GenerateWidgetForColumn(const FName& ColumnName) override
+		{
+			const FString ID = ColumnName.ToString();
+			const int32 Index = FCString::Atoi(*ID + 1);
+			const FString Value = RowData.IsValid() && RowData->Cells.IsValidIndex(Index) ? RowData->Cells[Index].Text : FString();
+			return SNew(STextBlock).Text(FText::FromString(Value)).ToolTipText(FText::FromString(Value)).Clipping(EWidgetClipping::ClipToBounds);
+		}
+	private:
+		FPWGDashboardRowPtr RowData;
+	};
+
+	// Source rows are value snapshots, not references into the monitor's mutable arrays.
+	class SPWGDashboardTable : public SCompoundWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SPWGDashboardTable) : _SortColumn(0), _Descending(false), _Searchable(false) {}
+			SLATE_ARGUMENT(TArray<FPWGDashboardColumn>, Columns)
+			SLATE_ARGUMENT(int32, SortColumn)
+			SLATE_ARGUMENT(bool, Descending)
+			SLATE_ARGUMENT(bool, Searchable)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& Args)
+		{
+			check(!Args._Columns.IsEmpty());
+			ColumnCount = Args._Columns.Num();
+			SortColumn = FMath::Clamp(Args._SortColumn, 0, ColumnCount - 1);
+			SortMode = Args._Descending ? EColumnSortMode::Descending : EColumnSortMode::Ascending;
+			TSharedRef<SHeaderRow> Header = SNew(SHeaderRow);
+			for (int32 Index = 0; Index < Args._Columns.Num(); ++Index)
+			{
+				const FPWGDashboardColumn& Column = Args._Columns[Index];
+				Header->AddColumn(SHeaderRow::Column(FName(*FString::Printf(TEXT("C%d"), Index)))
+					.DefaultLabel(FText::FromString(Column.Label)).FillWidth(Column.Width)
+					.SortMode_Lambda([this, Index]() { return SortColumn == Index ? SortMode : EColumnSortMode::None; })
+					.OnSort_Lambda([this, Index](EColumnSortPriority::Type, const FName&, EColumnSortMode::Type Mode)
+					{
+						SortColumn = Index;
+						SortMode = Mode == EColumnSortMode::None ? EColumnSortMode::Ascending : Mode;
+						RebuildVisibleRows();
+					}));
+			}
+			ChildSlot
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 0.f, 0.f, 4.f)
+				[
+					SNew(SSearchBox).Visibility(Args._Searchable ? EVisibility::Visible : EVisibility::Collapsed)
+					.HintText(FText::FromString(TEXT("Filter rows...")))
+					.OnTextChanged_Lambda([this](const FText& Text) { Filter = Text.ToString(); RebuildVisibleRows(); })
+				]
+				+ SVerticalBox::Slot().FillHeight(1.f)
+				[
+					SAssignNew(ListView, SListView<FPWGDashboardRowPtr>)
+					.ListItemsSource(&VisibleRows).HeaderRow(Header).ItemHeight(24.f)
+					.SelectionMode(ESelectionMode::Single)
+					.OnGenerateRow_Lambda([](FPWGDashboardRowPtr Row, const TSharedRef<STableViewBase>& Owner) -> TSharedRef<ITableRow>
+					{
+						return SNew(SPWGDashboardRow, Owner).Item(Row);
+					})
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 4.f, 0.f, 0.f)
+				[
+					SNew(STextBlock).ColorAndOpacity(FSlateColor::UseSubduedForeground())
+					.Text_Lambda([this]() { return FText::FromString(FString::Printf(TEXT("%d / %d rows"), VisibleRows.Num(), Rows.Num())); })
+				]
+			];
+		}
+
+		void SetRows(TArray<FPWGDashboardRow> InRows)
+		{
+			InRows.RemoveAll([this](const FPWGDashboardRow& Row) { return !ensureMsgf(Row.Cells.Num() == ColumnCount, TEXT("PWG dashboard row column count mismatch")); });
+			if (Rows == InRows) return;
+			Rows = MoveTemp(InRows);
+			RebuildVisibleRows();
+		}
+
+		FString GetSelectedKey() const
+		{
+			if (ListView.IsValid())
+			{
+				const TArray<FPWGDashboardRowPtr> Selected = ListView->GetSelectedItems();
+				if (!Selected.IsEmpty() && Selected[0].IsValid()) return Selected[0]->Key;
+			}
+			return FString();
+		}
+
+	private:
+		TArray<FPWGDashboardRow> Rows;
+		TArray<FPWGDashboardRowPtr> VisibleRows;
+		TSharedPtr<SListView<FPWGDashboardRowPtr>> ListView;
+		FString Filter;
+		int32 ColumnCount = 0;
+		int32 SortColumn = 0;
+		EColumnSortMode::Type SortMode = EColumnSortMode::Ascending;
+
+		void RebuildVisibleRows()
+		{
+			if (!ListView.IsValid()) return;
+			const FString SelectedKey = GetSelectedKey();
+			TMap<FString, FPWGDashboardRowPtr> PreviousRows;
+			PreviousRows.Reserve(VisibleRows.Num());
+			for (const FPWGDashboardRowPtr& Row : VisibleRows) PreviousRows.Add(Row->Key, Row);
+			ListView->ClearSelection();
+			VisibleRows.Reset();
+			for (const FPWGDashboardRow& Row : Rows)
+			{
+				if (!Filter.IsEmpty() && !Row.Cells.ContainsByPredicate([this](const FPWGDashboardCell& Cell) { return Cell.Text.Contains(Filter); })) continue;
+				const FPWGDashboardRowPtr* Existing = PreviousRows.Find(Row.Key);
+				VisibleRows.Add(Existing && **Existing == Row ? *Existing : MakeShared<FPWGDashboardRow>(Row));
+			}
+			VisibleRows.Sort([this](const FPWGDashboardRowPtr& A, const FPWGDashboardRowPtr& B)
+			{
+				const FPWGDashboardCell& Left = A->Cells[SortColumn];
+				const FPWGDashboardCell& Right = B->Cells[SortColumn];
+				if (Left.bMissing != Right.bMissing) return !Left.bMissing;
+				const int32 Compare = Left.bNumeric && Right.bNumeric
+					? (Left.Number < Right.Number ? -1 : (Left.Number > Right.Number ? 1 : 0))
+					: Left.Text.Compare(Right.Text, ESearchCase::IgnoreCase);
+				if (Compare == 0) return A->Key.Compare(B->Key, ESearchCase::CaseSensitive) < 0;
+				return SortMode == EColumnSortMode::Descending ? Compare > 0 : Compare < 0;
+			});
+			ListView->RequestListRefresh();
+			if (!SelectedKey.IsEmpty())
+			{
+				if (const FPWGDashboardRowPtr* Selected = VisibleRows.FindByPredicate([&SelectedKey](const FPWGDashboardRowPtr& Row) { return Row->Key == SelectedKey; }))
+				{
+					ListView->SetSelection(*Selected, ESelectInfo::Direct);
+				}
+			}
+		}
+	};
+
+	FString RecordingRoot()
+	{
+		return FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("ProceduralWorldGeneration/Profiling"));
+	}
+
+	FReply OpenRecordingFolder(const FString& Path)
+	{
+		if (!Path.IsEmpty() && IFileManager::Get().DirectoryExists(*Path)) FPlatformProcess::ExploreFolder(*Path);
+		return FReply::Handled();
+	}
+
+	const TCHAR* DashboardPageNames[] = { TEXT("Overview"), TEXT("Frames"), TEXT("Generation"), TEXT("Operations"), TEXT("Memory"), TEXT("Streaming"), TEXT("Recordings") };
+}
+
 
 void SPWGMonitor::Construct(const FArguments& InArgs)
 {
@@ -225,19 +463,353 @@ TSharedRef<SWidget> SPWGMonitor::BuildToolbar()
 
 TSharedRef<SWidget> SPWGMonitor::BuildContent()
 {
-	return SNew(SBorder)
-		.Padding(16.f)
-		.BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
+	TSharedRef<SHorizontalBox> Navigation = SNew(SHorizontalBox);
+	for (int32 Index = 0; Index < static_cast<int32>(UE_ARRAY_COUNT(DashboardPageNames)); ++Index)
+	{
+		Navigation->AddSlot().FillWidth(1.f).Padding(1.f)
 		[
-			SNew(SScrollBox)
-
-			+ SScrollBox::Slot()
-			[
-				SNew(STextBlock)
-				.Text(this, &SPWGMonitor::GetContentText)
-				.AutoWrapText(true)
-			]
+			SNew(SButton).HAlign(HAlign_Center)
+			.Text(FText::FromString(DashboardPageNames[Index]))
+			.ButtonColorAndOpacity_Lambda([this, Index]() { return FSlateColor(Index == ActivePage ? FLinearColor(0.35f, 0.58f, 0.88f) : FLinearColor::White); })
+			.OnClicked_Lambda([this, Index]() { SwitchPage(Index); return FReply::Handled(); })
 		];
+	}
+	TSharedRef<SWidget> Content = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Navigation]
+		+ SVerticalBox::Slot().FillHeight(1.f).Padding(0.f, 6.f, 0.f, 0.f)
+		[
+			SAssignNew(PageHost, SBox)
+		];
+	SwitchPage(ActivePage);
+	return Content;
+}
+
+void SPWGMonitor::SwitchPage(int32 Index)
+{
+	check(IsInGameThread());
+	if (!PageHost.IsValid() || Index < 0 || Index >= static_cast<int32>(UE_ARRAY_COUNT(DashboardPageNames))) return;
+	if (bPageBuilt && ActivePage == Index) return;
+	bPageBuilt = true;
+	PageRefreshers.Reset();
+	ActivePage = Index;
+	PageHost->SetContent(BuildPage());
+	RefreshPage();
+}
+
+void SPWGMonitor::RefreshPage()
+{
+	for (const TFunction<void()>& Refresh : PageRefreshers) Refresh();
+}
+
+TSharedRef<SWidget> SPWGMonitor::BuildPage()
+{
+	TSharedRef<SVerticalBox> Body = SNew(SVerticalBox);
+	auto Heading = [&Body](const TCHAR* Label)
+	{
+		Body->AddSlot().AutoHeight().Padding(0.f, 12.f, 0.f, 5.f)
+		[SNew(STextBlock).Font(FAppStyle::GetFontStyle("HeadingExtraSmall")).Text(FText::FromString(Label))];
+	};
+	auto Note = [&Body](const TCHAR* Label)
+	{
+		Body->AddSlot().AutoHeight().Padding(0.f, 3.f)
+		[SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(FSlateColor::UseSubduedForeground()).Text(FText::FromString(Label))];
+	};
+	auto LiveText = [&Body](TFunction<FString()> Provider)
+	{
+		Body->AddSlot().AutoHeight().Padding(0.f, 4.f)
+		[SNew(STextBlock).AutoWrapText(true).Text_Lambda([Provider = MoveTemp(Provider)]() { return FText::FromString(Provider()); })];
+	};
+	auto Table = [this, &Body](TArray<FPWGDashboardColumn> Columns, TFunction<TArray<FPWGDashboardRow>()> Provider, float Height, int32 Sort = 0, bool bDescending = false, bool bSearch = false)
+	{
+		TSharedRef<SPWGDashboardTable> Widget = SNew(SPWGDashboardTable).Columns(MoveTemp(Columns)).SortColumn(Sort).Descending(bDescending).Searchable(bSearch);
+		Body->AddSlot().AutoHeight().Padding(0.f, 3.f)[SNew(SBox).HeightOverride(Height)[Widget]];
+		PageRefreshers.Add([Widget, Provider = MoveTemp(Provider)]() { Widget->SetRows(Provider()); });
+		return Widget;
+	};
+	auto Details = [&Body](const TCHAR* Label, TFunction<FString()> Provider)
+	{
+		Body->AddSlot().AutoHeight().Padding(0.f, 8.f)
+		[
+			SNew(SExpandableArea).AreaTitle(FText::FromString(Label)).InitiallyCollapsed(true)
+			.BodyContent()
+			[SNew(STextBlock).AutoWrapText(true).Text_Lambda([Provider = MoveTemp(Provider)]() { return FText::FromString(Provider()); })]
+		];
+	};
+
+	if (ActivePage == 0)
+	{
+		Heading(TEXT("Performance overview"));
+		LiveText([this]()
+		{
+			const auto& Info = MonitorSession->GetRecordingInfo();
+			if (!Info.IsValid()) return FString(TEXT("Select a terrain manager and start recording, or start PIE with automatic recording enabled."));
+			return FString::Printf(TEXT("%s | %s | %s\nExport: %s"), Info.bCompleted ? TEXT("Last completed recording") : TEXT("Active recording"), *Info.WorldName, *Info.ManagerName, *MonitorSession->GetExportStatusText());
+		});
+		auto Metric = [](const TCHAR* Label, TFunction<FString()> Value) -> TSharedRef<SWidget>
+		{
+			return SNew(SBorder).Padding(12.f).BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).ColorAndOpacity(FSlateColor::UseSubduedForeground()).Text(FText::FromString(Label))]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 5.f)[SNew(STextBlock).Font(FAppStyle::GetFontStyle("HeadingExtraSmall")).Text_Lambda([Value = MoveTemp(Value)]() { return FText::FromString(Value()); })]
+			];
+		};
+		Body->AddSlot().AutoHeight().Padding(0.f, 4.f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(2.f)[Metric(TEXT("Recent FPS"), [this]() { const auto& F = MonitorSession->GetFrameSnapshot(); return F.TotalFrames ? FString::Printf(TEXT("%.1f"), F.RecentAverageFPS) : FString(TEXT("--")); })]
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(2.f)[Metric(TEXT("Worst frame"), [this]() { const auto& F = MonitorSession->GetFrameSnapshot(); return F.TotalFrames ? FString::Printf(TEXT("%.2f ms"), F.MaxFrameTimeMs) : FString(TEXT("--")); })]
+		];
+		Body->AddSlot().AutoHeight().Padding(0.f, 4.f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(2.f)[Metric(TEXT("Tracked memory / observed peak"), [this]() { return MonitorSession->HasValidMemorySnapshot() ? FString::Printf(TEXT("%.2f / %.2f MiB"), MonitorSession->GetMemorySnapshot().GetTotalMeasuredBytes() / 1048576.0, MonitorSession->GetPeakMeasuredMemoryBytes() / 1048576.0) : FString(TEXT("--")); })]
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(2.f)[Metric(TEXT("Hitches"), [this]() { const auto& F = MonitorSession->GetFrameSnapshot(); return F.TotalFrames ? CountCell(F.TotalHitches).Text : FString(TEXT("--")); })]
+		];
+		Body->AddSlot().AutoHeight().Padding(0.f, 4.f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(2.f)[Metric(TEXT("Assigned chunks"), [this]() { return MonitorSession->HasValidSnapshot() ? FString::FromInt(MonitorSession->GetSnapshot().AssignedChunkCount) : FString(TEXT("--")); })]
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(2.f)[Metric(TEXT("Applied requests"), [this]() { uint64 Total = 0; if (!MonitorSession->HasValidRequestSnapshot()) return FString(TEXT("--")); for (const auto& Stats : MonitorSession->GetRequestSnapshot().Statistics) Total += Stats.GetOutcomeCount(ETerrainRequestOutcome::Applied); return CountCell(Total).Text; })]
+		];
+		Note(TEXT("Metrics refer to the current or last completed recording. Select a page for detailed statistics."));
+	}
+	else if (ActivePage == 1)
+	{
+		Heading(TEXT("Frame performance"));
+		Table({{TEXT("Metric"),2.f},{TEXT("Value"),1.f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			const auto& F = MonitorSession->GetFrameSnapshot();
+			if (!F.TotalFrames) return Rows;
+			auto Add = [&Rows](const TCHAR* Name, FPWGDashboardCell Cell) { Rows.Add({Name,{Name,MoveTemp(Cell)}}); };
+			Add(TEXT("Recent FPS"),NumberCell(F.RecentAverageFPS,1)); Add(TEXT("Average FPS"),NumberCell(F.AverageFPS,1));
+			Add(TEXT("Last frame (ms)"),NumberCell(F.LastFrameTimeMs)); Add(TEXT("Recent average (ms)"),NumberCell(F.RecentAverageFrameTimeMs));
+			Add(TEXT("Average frame (ms)"),NumberCell(F.AverageFrameTimeMs)); Add(TEXT("Minimum frame (ms)"),NumberCell(F.MinFrameTimeMs)); Add(TEXT("Maximum frame (ms)"),NumberCell(F.MaxFrameTimeMs));
+			Add(TEXT("Recorded frames"),CountCell(F.TotalFrames)); Add(TEXT("Stored frames"),CountCell(F.StoredFrames)); Add(TEXT("Hitches"),CountCell(F.TotalHitches));
+			Add(TEXT("Hitch threshold (ms)"),NumberCell(F.HitchThresholdMs)); Add(TEXT("Hitch percentage (%)"),NumberCell(F.GetHitchPercentage())); Add(TEXT("Total hitch time (ms)"),NumberCell(F.TotalHitchTimeMs));
+			return Rows;
+		}, 380.f);
+		Heading(TEXT("Retained hitch correlations"));
+		Note(TEXT("Select a hitch to inspect its measured coverage. Without a selection, the worst and latest hitches are shown."));
+		const auto HitchTable = Table({{TEXT("Frame"),1.2f},{TEXT("Frame ms"),1.f},{TEXT("Covered ms"),1.f},{TEXT("Unattributed ms"),1.3f},{TEXT("Coverage"),1.5f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			const auto& H = MonitorSession->GetHitchCorrelation();
+			const FString Prefix = MonitorSession->GetRecordingInfo().RecordingID.ToString() + TEXT(":");
+			auto Add = [&Rows,&Prefix](const FPWGHitchCorrelationRecord& R)
+			{
+				Rows.Add({Prefix + CountCell(R.Hitch.Frame.Sequence).Text, {CountCell(R.Hitch.Frame.FrameNumber), NumberCell(R.Hitch.Frame.DurationMs), R.bProfilerAvailable ? NumberCell(R.AttributedGameThreadMs) : MissingCell(), R.bProfilerAvailable ? NumberCell(R.UnattributedMs) : MissingCell(), !R.bProfilerAvailable ? TEXT("Unavailable") : (R.HasCompleteAvailableHistory() ? TEXT("Available") : TEXT("Partial"))}});
+			};
+			for (const auto& Record : H.Records) Add(Record);
+			if (H.TotalRecords && !H.Records.ContainsByPredicate([&H](const auto& Record) { return Record.Hitch.Frame.Sequence == H.Worst.Hitch.Frame.Sequence; })) Add(H.Worst);
+			return Rows;
+		}, 280.f, 1, true, true);
+		LiveText([this, HitchTable]()
+		{
+			const FString Key = HitchTable->GetSelectedKey();
+			if (Key.IsEmpty()) return BuildHitchCorrelationText();
+			const FString Prefix = MonitorSession->GetRecordingInfo().RecordingID.ToString() + TEXT(":");
+			const auto& H = MonitorSession->GetHitchCorrelation();
+			if (!Key.StartsWith(Prefix)) return BuildHitchCorrelationText();
+			const uint64 Sequence = static_cast<uint64>(FCString::Atoi64(*Key + Prefix.Len()));
+			const auto* Selected = H.Records.FindByPredicate([Sequence](const auto& Record) { return Record.Hitch.Frame.Sequence == Sequence; });
+			if (!Selected && H.TotalRecords && Sequence == H.Worst.Hitch.Frame.Sequence) Selected = &H.Worst;
+			return BuildHitchCorrelationText(Selected);
+		});
+		Details(TEXT("Additional frame and hitch statistics"), [this]() { return BuildFrameStatisticsText() + TEXT("\n") + BuildHitchStatisticsText(); });
+	}
+	else if (ActivePage == 2)
+	{
+		Heading(TEXT("Scheduler"));
+		Table({{TEXT("Request type"),2.f},{TEXT("Pending"),1.f},{TEXT("Outstanding"),1.f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidSnapshot()) return Rows;
+			const auto& S = MonitorSession->GetSnapshot().SchedulerData;
+			Rows.Add({TEXT("Noise"),{TEXT("Noise"),CountCell(S.PendingNoiseTasks),CountCell(S.ActiveNoiseTasks)}});
+			Rows.Add({TEXT("Mesh"),{TEXT("Visual mesh"),CountCell(S.PendingMeshTasks),CountCell(S.ActiveMeshTasks)}});
+			Rows.Add({TEXT("Collision"),{TEXT("Collision"),CountCell(S.PendingCollisionTasks),CountCell(S.ActiveCollisionTasks)}});
+			return Rows;
+		}, 130.f);
+		LiveText([this]() { return MonitorSession->HasValidSnapshot() ? FString::Printf(TEXT("Completed results awaiting submission: %d"),MonitorSession->GetSnapshot().SchedulerData.CompletedResults) : FString(TEXT("No scheduler snapshot available.")); });
+		Heading(TEXT("Generation pipeline — average stage duration (ms)"));
+		Table({{TEXT("Stage"),2.f},{TEXT("Noise"),1.f},{TEXT("Visual mesh"),1.f},{TEXT("Collision"),1.f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidProfilingSnapshot()) return Rows;
+			using Op = ETerrainProfilingOperation;
+			const auto& S = MonitorSession->GetProfilingSnapshot();
+			auto Cell = [&S](Op Operation) { const auto* V = S.FindStatistics(Operation); return V && V->HasSamples() ? NumberCell(V->GetAverageDurationMs(),4) : MissingCell(); };
+			auto Add = [&Rows,&Cell](const TCHAR* Name, Op Noise, Op Mesh, Op Collision) { Rows.Add({Name,{Name,Cell(Noise),Cell(Mesh),Cell(Collision)}}); };
+			Add(TEXT("Scheduler wait"),Op::NoiseQueueWait,Op::MeshQueueWait,Op::CollisionQueueWait);
+			Add(TEXT("Worker wait"),Op::NoiseWorkerWait,Op::MeshWorkerWait,Op::CollisionWorkerWait);
+			Add(TEXT("Generation"),Op::NoiseGeneration,Op::MeshGeneration,Op::CollisionGeneration);
+			Add(TEXT("Result delivery"),Op::NoiseResultDelivery,Op::MeshResultDelivery,Op::CollisionResultDelivery);
+			Add(TEXT("Submission wait"),Op::NoiseSubmissionWait,Op::MeshSubmissionWait,Op::CollisionSubmissionWait);
+			Add(TEXT("Submission"),Op::NoiseSubmission,Op::MeshSubmission,Op::CollisionSubmission);
+			return Rows;
+		}, 215.f);
+		Note(TEXT("Stage averages can represent different request populations. They are not summed as end-to-end latency."));
+		Heading(TEXT("Request outcomes"));
+		Table({{TEXT("Metric"),2.f},{TEXT("Noise"),1.f},{TEXT("Visual mesh"),1.f},{TEXT("Collision"),1.f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidRequestSnapshot()) return Rows;
+			const auto& R = MonitorSession->GetRequestSnapshot();
+			const auto& N = R.GetStatistics(ETerrainGenerationTaskType::Noise);
+			const auto& M = R.GetStatistics(ETerrainGenerationTaskType::Mesh);
+			const auto& C = R.GetStatistics(ETerrainGenerationTaskType::Collision);
+			auto Add = [&Rows](const TCHAR* Name, FPWGDashboardCell A, FPWGDashboardCell B, FPWGDashboardCell D) { Rows.Add({Name,{Name,MoveTemp(A),MoveTemp(B),MoveTemp(D)}}); };
+			Add(TEXT("Enqueued"),CountCell(N.Enqueued),CountCell(M.Enqueued),CountCell(C.Enqueued));
+			Add(TEXT("Dispatched"),CountCell(N.Dispatched),CountCell(M.Dispatched),CountCell(C.Dispatched));
+			Add(TEXT("Worker completed"),CountCell(N.WorkerCompleted),CountCell(M.WorkerCompleted),CountCell(C.WorkerCompleted));
+			Add(TEXT("Outstanding"),CountCell(N.Outstanding),CountCell(M.Outstanding),CountCell(C.Outstanding));
+			Add(TEXT("Terminal"),CountCell(N.Terminal),CountCell(M.Terminal),CountCell(C.Terminal));
+			for (int32 I = static_cast<int32>(ETerrainRequestOutcome::Applied); I < static_cast<int32>(ETerrainRequestOutcome::Count); ++I)
+			{
+				const auto O = static_cast<ETerrainRequestOutcome>(I);
+				Add(GetTerrainRequestOutcomeName(O), CountCell(N.GetOutcomeCount(O)), CountCell(M.GetOutcomeCount(O)), CountCell(C.GetOutcomeCount(O)));
+			}
+			auto Latency = [](const FTerrainRequestStatistics& S) { return S.GetOutcomeCount(ETerrainRequestOutcome::Applied) ? NumberCell(S.GetAverageAppliedLatencyMs()) : MissingCell(); };
+			Add(TEXT("Average applied latency (ms)"),Latency(N),Latency(M),Latency(C));
+			Add(TEXT("Applied generation (ms)"),NumberCell(N.AppliedGenerationMs),NumberCell(M.AppliedGenerationMs),NumberCell(C.AppliedGenerationMs));
+			Add(TEXT("Discarded generation (ms)"),NumberCell(N.DiscardedGenerationMs),NumberCell(M.DiscardedGenerationMs),NumberCell(C.DiscardedGenerationMs));
+			return Rows;
+		}, 450.f);
+		Details(TEXT("Full request statistics"), [this]() { return BuildRequestStatisticsText(); });
+	}
+	else if (ActivePage == 3)
+	{
+		Heading(TEXT("Operation timings"));
+		LiveText([this]()
+		{
+			if (!MonitorSession->HasValidProfilingSnapshot()) return FString(TEXT("No operation data available."));
+			const auto& S = MonitorSession->GetProfilingSnapshot();
+			return FString::Printf(TEXT("Duration: %.2f s | Samples: %llu | Retained: %d | Overwritten: %llu"), S.DurationSeconds, static_cast<unsigned long long>(S.TotalSamples), S.StoredSamples, static_cast<unsigned long long>(S.OverwrittenSamples));
+		});
+		Table({{TEXT("Operation"),3.2f},{TEXT("Count"),1.f},{TEXT("Avg ms"),1.f},{TEXT("Max ms"),1.f},{TEXT("Min ms"),1.f},{TEXT("Last ms"),1.f},{TEXT("Total ms"),1.2f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidProfilingSnapshot()) return Rows;
+			const auto& S = MonitorSession->GetProfilingSnapshot();
+			for (int32 I = 0; I < static_cast<int32>(ETerrainProfilingOperation::Count); ++I)
+			{
+				const auto O = static_cast<ETerrainProfilingOperation>(I);
+				const auto* V = S.FindStatistics(O);
+				if (!V || !V->HasSamples()) continue;
+				const TCHAR* Name = GetTerrainProfilingOperationName(O);
+				Rows.Add({Name,{Name,CountCell(V->SampleCount),NumberCell(V->GetAverageDurationMs(),4),NumberCell(V->MaxDurationMs,4),NumberCell(V->MinDurationMs,4),NumberCell(V->LastDurationMs,4),NumberCell(V->TotalDurationMs,4)}});
+			}
+			return Rows;
+		}, 600.f, 3, true, true);
+		Note(TEXT("Click a column to sort. Durations are inclusive elapsed time; queue waits and overlapping worker scopes are not CPU totals."));
+	}
+	else if (ActivePage == 4)
+	{
+		Heading(TEXT("Memory accounting (MiB)"));
+		Table({{TEXT("Allocation / estimate"),3.f},{TEXT("MiB"),1.f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidMemorySnapshot()) return Rows;
+			const auto& S = MonitorSession->GetMemorySnapshot();
+			auto Add = [&Rows](const TCHAR* Name, uint64 Bytes) { Rows.Add({Name,{Name,MiBCell(Bytes)}}); };
+			Add(TEXT("Measured total"),S.GetTotalMeasuredBytes()); Add(TEXT("Observed measured peak"),MonitorSession->GetPeakMeasuredMemoryBytes());
+			Add(TEXT("Resident measured"),S.GetTotalResidentMeasuredBytes()); Add(TEXT("Assigned chunks"),S.GetAssignedChunkBytes()); Add(TEXT("Pooled chunks"),S.GetPooledChunkBytes());
+			Add(TEXT("Noise arrays"),S.GetTotalNoiseBytes()); Add(TEXT("Visual mesh buffers"),S.GetTotalVisualMeshBytes()); Add(TEXT("Collision mesh buffers"),S.GetTotalCollisionMeshBytes());
+			Add(TEXT("Cached mesh data"),S.AssignedChunks.CachedMeshDataBytes + S.PooledChunks.CachedMeshDataBytes);
+			Add(TEXT("Manager containers"),S.ManagerContainerBytes); Add(TEXT("Scheduler containers"),S.SchedulerContainerBytes); Add(TEXT("Profiler and request arrays"),S.ProfilerAllocatedBytes);
+			Add(TEXT("Current async"),S.GetTotalAsyncBytes()); Add(TEXT("Async peak (scheduler lifetime)"),S.GetPeakAsyncBytes());
+			Add(TEXT("Texture pixel payload (estimate)"),S.GetTotalEstimatedTextureBytes()); Add(TEXT("Observed texture peak (estimate)"),MonitorSession->GetPeakEstimatedTextureBytes());
+			return Rows;
+		}, 425.f);
+		Note(TEXT("Rows include subtotals and their components. Do not add them. Texture estimates are excluded from measured allocations; GPU and cooked physics memory are untracked."));
+		Heading(TEXT("Asynchronous payloads"));
+		Table({{TEXT("Category"),2.6f},{TEXT("Current MiB"),1.f},{TEXT("Peak MiB"),1.f},{TEXT("Active"),0.8f},{TEXT("Registered"),1.f},{TEXT("Cumulative MiB"),1.3f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidMemorySnapshot()) return Rows;
+			const auto& A = MonitorSession->GetMemorySnapshot().AsyncMemory;
+			auto Add = [&Rows](const TCHAR* Name, const FTerrainAsyncMemoryStatistics& S) { Rows.Add({Name,{Name,MiBCell(S.CurrentBytes),MiBCell(S.PeakBytes),CountCell(S.ActivePayloads),CountCell(S.TotalRegisteredPayloads),MiBCell(S.TotalRegisteredBytes)}}); };
+			Add(TEXT("Total"),A.Total);
+			Add(TEXT("Visual mesh input"),A.GetStatistics(ETerrainAsyncMemoryCategory::VisualMeshWorkerInput)); Add(TEXT("Collision input"),A.GetStatistics(ETerrainAsyncMemoryCategory::CollisionWorkerInput));
+			Add(TEXT("Noise result"),A.GetStatistics(ETerrainAsyncMemoryCategory::NoiseResult)); Add(TEXT("Visual mesh result"),A.GetStatistics(ETerrainAsyncMemoryCategory::VisualMeshResult)); Add(TEXT("Collision result"),A.GetStatistics(ETerrainAsyncMemoryCategory::CollisionResult));
+			return Rows;
+		}, 215.f);
+		Note(TEXT("Async peaks cover the scheduler lifetime. Total peak is not the sum of category peaks."));
+		Details(TEXT("Full memory and geometry statistics"), [this]() { return BuildMemoryStatisticsText() + TEXT("\n") + BuildAsyncMemoryStatisticsText(); });
+	}
+	else if (ActivePage == 5)
+	{
+		Heading(TEXT("Terrain streaming"));
+		Table({{TEXT("Metric"),2.f},{TEXT("Count"),1.f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidSnapshot()) return Rows;
+			const auto& S = MonitorSession->GetSnapshot();
+			auto Add = [&Rows](const TCHAR* Name, int32 Value) { Rows.Add({Name,{Name,CountCell(Value)}}); };
+			Add(TEXT("Assigned chunks"),S.AssignedChunkCount); Add(TEXT("Pooled chunks"),S.PooledChunkCount); Add(TEXT("Visible chunks"),S.VisibleChunkCount);
+			Add(TEXT("Noise ready"),S.NoiseReadyChunkCount); Add(TEXT("Visual ready"),S.VisualReadyChunkCount); Add(TEXT("Collision ready"),S.CollisionReadyChunkCount);
+			Add(TEXT("Streaming sources"),S.StreamingSourceCount); Add(TEXT("Required chunks"),S.StreamingRequirementCount); Add(TEXT("Readiness requests"),S.ReadinessRequestCount);
+			return Rows;
+		}, 270.f);
+		Heading(TEXT("Assigned chunk inventory"));
+		Table({{TEXT("Coordinate"),1.4f},{TEXT("Current LOD"),1.f},{TEXT("Desired LOD"),1.f},{TEXT("Requested LOD"),1.2f},{TEXT("Visible"),0.8f},{TEXT("Noise"),0.8f},{TEXT("Visual"),0.8f},{TEXT("Collision"),0.9f},{TEXT("Required"),0.9f}}, [this]()
+		{
+			TArray<FPWGDashboardRow> Rows;
+			if (!MonitorSession->HasValidSnapshot()) return Rows;
+			for (const auto& C : MonitorSession->GetSnapshot().Chunks)
+			{
+				const FString Name = FString::Printf(TEXT("[%d, %d]"),C.ChunkCoordinate.X,C.ChunkCoordinate.Y);
+				Rows.Add({Name,{Name,LODCell(C.CurrentLOD),LODCell(C.DesiredLOD),LODCell(C.RequestedLOD),FlagCell(C.bVisible),FlagCell(C.bNoiseReady),FlagCell(C.bVisualReady),FlagCell(C.bCollisionReady),FlagCell(C.bRequiredByStreamingSource)}});
+			}
+			return Rows;
+		}, 450.f, 0, false, true);
+		Note(TEXT("Required means referenced by a gameplay streaming source. Readiness is the latest sampled state, not a guarantee of future residency."));
+	}
+	else if (ActivePage == 6)
+	{
+		Heading(TEXT("Current / last recording"));
+		LiveText([this]() { return BuildRecordingText(); });
+		Body->AddSlot().AutoHeight().Padding(0.f, 5.f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(2.f)[SNew(SButton).Text(FText::FromString(TEXT("Open current folder"))).IsEnabled_Lambda([this]() { return !MonitorSession->GetExportDirectory().IsEmpty(); }).OnClicked_Lambda([this]() { return OpenRecordingFolder(MonitorSession->GetExportDirectory()); })]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(2.f)[SNew(SButton).Text(FText::FromString(TEXT("Open recordings root"))).OnClicked_Lambda([]() { return OpenRecordingFolder(RecordingRoot()); })]
+		];
+		Heading(TEXT("Saved session directories"));
+		Note(TEXT("Refresh to discover exports. A finalization marker may describe a complete or partial export; inspect ExportStatus.json for details."));
+		const auto Recordings = Table({{TEXT("Session directory"),4.f},{TEXT("Status"),2.f}}, []() { return TArray<FPWGDashboardRow>(); }, 350.f, 0, true, true);
+		// Directory scanning is explicitly triggered. Do not perform disk I/O in the live refresh delegate.
+		PageRefreshers.Pop();
+		auto Scan = [Recordings]()
+		{
+			TArray<FString> Directories;
+			const FString Root = RecordingRoot();
+			IFileManager::Get().FindFiles(Directories, *(Root / TEXT("Session_*")), false, true);
+			TArray<FPWGDashboardRow> Rows;
+			for (const FString& Name : Directories)
+			{
+				const FString Path = Root / Name;
+				const bool bMarker = IFileManager::Get().FileExists(*(Path / TEXT("ExportStatus.json")));
+				Rows.Add({Path,{Name,bMarker ? TEXT("Marker present") : TEXT("Not finalized / unknown")}});
+			}
+			Recordings->SetRows(MoveTemp(Rows));
+		};
+		Scan();
+		Body->AddSlot().AutoHeight().Padding(0.f, 5.f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(2.f)[SNew(SButton).Text(FText::FromString(TEXT("Refresh directories"))).OnClicked_Lambda([Scan]() { Scan(); return FReply::Handled(); })]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(2.f)[SNew(SButton).Text(FText::FromString(TEXT("Open selected folder"))).IsEnabled_Lambda([Recordings]() { return !Recordings->GetSelectedKey().IsEmpty(); }).OnClicked_Lambda([Recordings]() { return OpenRecordingFolder(Recordings->GetSelectedKey()); })]
+		];
+		Note(TEXT("Saved directories can be opened here; loading older recordings into the live dashboard is not implemented in this step."));
+	}
+
+	return SNew(SBorder).Padding(12.f).BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
+	[
+		SNew(SScrollBox) + SScrollBox::Slot()[Body]
+	];
 }
 
 TSharedRef<SWidget> SPWGMonitor::BuildFooter()
@@ -323,6 +895,7 @@ void SPWGMonitor::HandleSelectionOptionsChanged()
 
 void SPWGMonitor::HandleSessionUpdated()
 {
+	RefreshPage();
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
@@ -413,16 +986,16 @@ FText SPWGMonitor::GetSessionDurationText() const
 		Timespan.GetSeconds()));
 }
 
-FText SPWGMonitor::GetContentText() const
+FString SPWGMonitor::BuildRecordingText() const
 {
 	if (!MonitorSession.IsValid())
 	{
-		return LOCTEXT("NoMonitorSession", "No monitoring session available.");
+		return TEXT("No monitoring session available.");
 	}
 	const FPWGMonitorRecordingInfo& Info = MonitorSession->GetRecordingInfo();
 	if (!Info.IsValid())
 	{
-		return LOCTEXT("NoSession", "Select a terrain manager and start recording, or start PIE with automatic recording enabled.");
+		return TEXT("Select a terrain manager and start recording, or start PIE with automatic recording enabled.");
 	}
 	const TCHAR* Mode = TEXT("None");
 	switch (Info.Mode)
@@ -454,16 +1027,7 @@ FText SPWGMonitor::GetContentText() const
 		Text += TEXT("Terrain timing includes samples from before monitor recording began.\n");
 	}
 	Text += FString::Printf(TEXT("Export: %s\nDirectory: %s\n"), *MonitorSession->GetExportStatusText(), *MonitorSession->GetExportDirectory());
-	Text += TEXT("\n");
-	Text += BuildFrameStatisticsText() + TEXT("\n");
-	Text += BuildHitchStatisticsText() + TEXT("\n");
-	Text += BuildHitchCorrelationText() + TEXT("\n");
-	Text += BuildTerrainStatisticsText() + TEXT("\n");
-	Text += BuildMemoryStatisticsText() + TEXT("\n");
-	Text += BuildAsyncMemoryStatisticsText() + TEXT("\n");
-	Text += BuildRequestStatisticsText() + TEXT("\n");
-	Text += BuildProfilingStatisticsText();
-	return FText::FromString(Text);
+	return Text;
 }
 
 FString SPWGMonitor::BuildFrameStatisticsText() const
@@ -523,92 +1087,6 @@ FString SPWGMonitor::BuildHitchStatisticsText() const
 	else
 	{
 		Text += TEXT("No hitches detected.\n");
-	}
-
-	return Text;
-}
-
-FString SPWGMonitor::BuildTerrainStatisticsText() const
-{
-	if (!MonitorSession.IsValid() || !MonitorSession->HasValidSnapshot())
-	{
-		return TEXT("TERRAIN OVERVIEW\n\nNo terrain manager data available.\n");
-	}
-
-	const FTerrainDebugSnapshot& Snapshot = MonitorSession->GetSnapshot();
-
-	const FTerrainDebugSchedulerData& Scheduler = Snapshot.SchedulerData;
-
-	FString Text = TEXT("TERRAIN OVERVIEW\n\n");
-
-	Text += FString::Printf(TEXT("Assigned chunks: %d\n"), Snapshot.AssignedChunkCount);
-	Text += FString::Printf(TEXT("Visible chunks: %d\n"), Snapshot.VisibleChunkCount);
-	Text += FString::Printf(TEXT("Pooled chunks: %d\n\n"), Snapshot.PooledChunkCount);
-	Text += TEXT("TERRAIN READINESS\n\n");
-	Text += FString::Printf(TEXT("Noise ready: %d\n"), Snapshot.NoiseReadyChunkCount);
-	Text += FString::Printf(TEXT("Visual ready: %d\n"), Snapshot.VisualReadyChunkCount);
-	Text += FString::Printf(TEXT("Collision ready: %d\n\n"), Snapshot.CollisionReadyChunkCount);
-	Text += TEXT("GENERATION SCHEDULER\n\n");
-	Text += FString::Printf(TEXT("Pending noise tasks: %d\n"), Scheduler.PendingNoiseTasks);
-	Text += FString::Printf(TEXT("Pending mesh tasks: %d\n"), Scheduler.PendingMeshTasks);
-	Text += FString::Printf(TEXT("Pending collision tasks: %d\n\n"), Scheduler.PendingCollisionTasks);
-	Text += FString::Printf(TEXT("Outstanding noise tasks: %d\n"), Scheduler.ActiveNoiseTasks);
-	Text += FString::Printf(TEXT("Outstanding mesh tasks: %d\n"), Scheduler.ActiveMeshTasks);
-	Text += FString::Printf(TEXT("Outstanding collision tasks: %d\n\n"), Scheduler.ActiveCollisionTasks);
-	Text += FString::Printf(TEXT("Completed results: %d\n\n"), Scheduler.CompletedResults);
-	Text += TEXT("STREAMING\n\n");
-	Text += FString::Printf(TEXT("Streaming sources: %d\n"), Snapshot.StreamingSourceCount);
-	Text += FString::Printf(TEXT("Required chunks: %d\n"), Snapshot.StreamingRequirementCount);
-	Text += FString::Printf(TEXT("Readiness requests: %d\n"), Snapshot.ReadinessRequestCount);
-
-	return Text;
-}
-
-FString SPWGMonitor::BuildProfilingStatisticsText() const
-{
-	FString Text = TEXT("TERRAIN PROFILING\n\n");
-
-	if (!MonitorSession.IsValid() || !MonitorSession->HasValidProfilingSnapshot())
-	{
-		Text += TEXT("No terrain profiling data available.\n");
-
-		return Text;
-	}
-
-	const FTerrainProfilingSnapshot& Snapshot = MonitorSession->GetProfilingSnapshot();
-
-	Text += FString::Printf(TEXT("Recording: %s\n"), Snapshot.bEnabled ? TEXT("Enabled") : TEXT("Disabled"));
-	Text += FString::Printf(TEXT("Duration: %.2f s\n"), Snapshot.DurationSeconds);
-	Text += FString::Printf(TEXT("Total samples: %llu\n"), static_cast<unsigned long long>(Snapshot.TotalSamples));
-	Text += FString::Printf(TEXT("Stored samples: %d\n"), Snapshot.StoredSamples);
-	Text += FString::Printf(TEXT("Overwritten samples: %llu\n\n"), static_cast<unsigned long long>(Snapshot.OverwrittenSamples));
-
-	for (int32 Index = 0; Index < static_cast<int32>(ETerrainProfilingOperation::Count); ++Index)
-	{
-		const ETerrainProfilingOperation Operation = static_cast<ETerrainProfilingOperation>(Index);
-
-		const FTerrainProfilingStatistics* Statistics = Snapshot.FindStatistics(Operation);
-
-		if (!Statistics || !Statistics->HasSamples())
-		{
-			continue;
-		}
-
-		Text += FString::Printf(TEXT("%s\n"), GetTerrainProfilingOperationName(Operation));
-		Text += FString::Printf(
-			TEXT("  Count: %llu\n"),
-			static_cast<unsigned long long>(Statistics->SampleCount));
-		Text += FString::Printf(
-			TEXT("  Avg: %.4f | Max: %.4f ms\n"),
-			Statistics->GetAverageDurationMs(),
-			Statistics->MaxDurationMs);
-		Text += FString::Printf(
-			TEXT("  Min: %.4f | Last: %.4f ms\n"),
-			Statistics->MinDurationMs,
-			Statistics->LastDurationMs);
-		Text += FString::Printf(
-			TEXT("  Total: %.4f ms\n\n"),
-			Statistics->TotalDurationMs);
 	}
 
 	return Text;
@@ -843,7 +1321,7 @@ FString SPWGMonitor::BuildRequestStatisticsText() const
 	return Text;
 }
 
-FString SPWGMonitor::BuildHitchCorrelationText() const
+FString SPWGMonitor::BuildHitchCorrelationText(const FPWGHitchCorrelationRecord* Selected) const
 {
 	FString Text = TEXT("HITCH / OPERATION CORRELATION\n\n");
 	if (!MonitorSession.IsValid())
@@ -912,10 +1390,17 @@ FString SPWGMonitor::BuildHitchCorrelationText() const
 		Text += TEXT("\n");
 	};
 
-	AppendHitch(TEXT("Worst hitch"), History.Worst);
-	if (History.Latest.Hitch.Frame.Sequence != History.Worst.Hitch.Frame.Sequence)
+	if (Selected)
 	{
-		AppendHitch(TEXT("Latest hitch"), History.Latest);
+		AppendHitch(TEXT("Selected hitch"), *Selected);
+	}
+	else
+	{
+		AppendHitch(TEXT("Worst hitch"), History.Worst);
+		if (History.Latest.Hitch.Frame.Sequence != History.Worst.Hitch.Frame.Sequence)
+		{
+			AppendHitch(TEXT("Latest hitch"), History.Latest);
+		}
 	}
 	Text += TEXT("Coverage is measured elapsed time, not CPU utilization or proof of causation.\n");
 	Text += TEXT("Worker overlap is a partial observation at capture and is not included in frame coverage.\n");

@@ -8,16 +8,18 @@
 
 #include "Monitoring/PWGMonitorSession.h"
 
+class SBox;
+
 class SPWGMonitor : public SCompoundWidget
 {
 public:
 	SLATE_BEGIN_ARGS(SPWGMonitor)
 	{
 	}
-	SLATE_ARGUMENT(TSharedPtr<FPWGMonitorSession>, MonitorSession)
-SLATE_END_ARGS()
+		SLATE_ARGUMENT(TSharedPtr<FPWGMonitorSession>, MonitorSession)
+	SLATE_END_ARGS()
 
-void Construct(const FArguments& InArgs);
+	void Construct(const FArguments& InArgs);
 
 	virtual ~SPWGMonitor() override;
 
@@ -50,13 +52,19 @@ private:
 	FText GetSessionStatusText() const;
 	FSlateColor GetSessionStatusColor() const;
 	FText GetSessionDurationText() const;
-	FText GetContentText() const;
+	FString BuildRecordingText() const;
+
+	TSharedPtr<SBox> PageHost;
+	int32 ActivePage = 0;
+	bool bPageBuilt = false;
+	TArray<TFunction<void()>> PageRefreshers;
+	TSharedRef<SWidget> BuildPage();
+	void SwitchPage(int32 Index);
+	void RefreshPage();
 	
 	FString BuildFrameStatisticsText() const;
 	FString BuildHitchStatisticsText() const;
-	FString BuildHitchCorrelationText() const;
-	FString BuildTerrainStatisticsText() const;
-	FString BuildProfilingStatisticsText() const;
+	FString BuildHitchCorrelationText(const FPWGHitchCorrelationRecord* Selected = nullptr) const;
 	FString BuildRequestStatisticsText() const;
 	FString BuildMemoryStatisticsText() const;
 	FString BuildAsyncMemoryStatisticsText() const;
