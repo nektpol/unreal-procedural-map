@@ -72,7 +72,29 @@ enum class ETerrainProfilingOperation : uint8
 	ProceduralSurfaceEvaluation,
 	LoadedSurfaceEvaluation,
 
-Count
+	// Chunk Lifecycle
+	ChunkParameterAssignment,
+	ChunkRequestInvalidation,
+	ChunkNoiseDataRelease,
+	ChunkVisualMeshClear,
+	ChunkCollisionMeshClear,
+	ChunkVisibilityTransition,
+	ChunkLODTransition,
+	ChunkCollisionStateUpdate,
+	ChunkMaterialInitialization,
+	ChunkTextureRelease,
+	ChunkDebugTintClear,
+	ChunkEndPlay,
+	
+	// Game Thread Submission
+	VisualMeshSectionCreation,
+	TextureMaterialAssignment,
+	PlaneMeshCreation,
+	
+	MemorySnapshotCreation,
+
+	Count
+	
 };
 
 PROCEDURALWORLDGENERATION_API const TCHAR* GetTerrainProfilingOperationName(ETerrainProfilingOperation Operation);

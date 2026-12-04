@@ -56,4 +56,6 @@ private:
 	FString BuildHitchStatisticsText() const;
 	FString BuildTerrainStatisticsText() const;
 	FString BuildProfilingStatisticsText() const;
+	FString BuildMemoryStatisticsText() const;
+	FString BuildAsyncMemoryStatisticsText() const;
 };

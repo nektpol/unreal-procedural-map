@@ -11,7 +11,9 @@
 #include "Terrain/TerrainReadinessType.h"
 #include "Terrain/TerrainSurfaceData.h"
 #include "Terrain/TerrainType.h"
+#include "Profiling/TerrainMemoryTypes.h"
 #include "TerrainChunk.generated.h"
+
 
 class UProceduralMeshComponent;
 class UTerrainPalette;
@@ -71,6 +73,10 @@ public:
 	void SetDebugTint(const FLinearColor& Color, float Strength);
 	void ClearDebugTint();
 	
+	void BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryData) const;
+	
+	FTerrainProfilerPtr GetTerrainProfiler() const;
+	
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	
@@ -122,14 +128,19 @@ private:
 	void OnNoiseMapReceived(FNoiseMap InNoiseMap);
 
 	void RequestMeshData();
-	void OnMeshDataReceived(FTerrainMeshData MeshData);
-	
+	void OnMeshDataReceived(const FTerrainMeshData& MeshData);
+
 	void RequestCollisionData();
-	void OnCollisionDataReceived(FTerrainMeshData MeshData);
+	void OnCollisionDataReceived(const FTerrainMeshData& MeshData);
+
 	
 	TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
 	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD = INDEX_NONE);
 
 	static void QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<void(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
+
+	static FTerrainMeshMemoryData GetProceduralMeshMemory(UProceduralMeshComponent* MeshComponent);
+
+	void CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryData) const;
 };

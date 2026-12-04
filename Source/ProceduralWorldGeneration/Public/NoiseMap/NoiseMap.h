@@ -64,6 +64,21 @@ public:
     bool IsValidPaddedCoordinate(int32 X, int32 Y) const;
     bool IsValidSampleCoordinate(double X, double Y) const;
     bool TrySampleValue(double X, double Y, float& OutValue) const;
+    
+    uint64 GetValuesAllocatedBytes() const
+    {
+        return static_cast<uint64>(Values.GetAllocatedSize());
+    }
+
+    uint64 GetColorsAllocatedBytes() const
+    {
+        return static_cast<uint64>(Colors.GetAllocatedSize());
+    }
+
+    uint64 GetAllocatedBytes() const
+    {
+        return GetValuesAllocatedBytes() + GetColorsAllocatedBytes();
+    }
 
 private:
 

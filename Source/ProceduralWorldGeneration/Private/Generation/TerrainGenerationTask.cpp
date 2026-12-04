@@ -7,6 +7,41 @@
 
 void FTerrainGenerationTask::RequestNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FNoiseMap)> Callback, FTerrainProfilingContext ProfilingContext)
 {
+	RequestTrackedNoiseMap(
+		Width,
+		Height,
+		Parameters,
+		[Callback = MoveTemp(Callback)](FTerrainTrackedNoiseMapPtr Payload) mutable
+		{
+			if (Callback && Payload.IsValid())
+			{
+				Callback(Payload->TakeData());
+			}
+		},
+		MoveTemp(ProfilingContext));
+}
+
+void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainMeshData)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
+{
+	RequestTrackedMeshData(
+		NoiseMap,
+		CellSize,
+		HeightMultiplier,
+		HeightCurve,
+		LevelOfDetail,
+		[Callback = MoveTemp(Callback)](FTerrainTrackedMeshDataPtr Payload) mutable
+		{
+			if (Callback && Payload.IsValid())
+			{
+				Callback(Payload->TakeData());
+			}
+		},
+		MoveTemp(ProfilingContext),
+		bCollisionMesh);
+}
+
+void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FTerrainTrackedNoiseMapPtr)> Callback, FTerrainProfilingContext ProfilingContext)
+{
 	const double DispatchTime = ProfilingContext.IsValid()
 		? FPlatformTime::Seconds()
 		: 0.0;
@@ -35,6 +70,12 @@ void FTerrainGenerationTask::RequestNoiseMap(int32 Width, int32 Height, const FN
 				? FPlatformTime::Seconds()
 				: 0.0;
 
+			FTerrainTrackedNoiseMapPtr Payload =
+				MakeShared<TTerrainTrackedPayload<FNoiseMap>, ESPMode::ThreadSafe>(
+					ProfilingContext.MemoryTracker,
+					ETerrainAsyncMemoryCategory::NoiseResult,
+					MoveTemp(NoiseMap));
+
 			if (GenerationStartTime > 0.0)
 			{
 				ProfilingContext.RecordDuration(
@@ -44,7 +85,7 @@ void FTerrainGenerationTask::RequestNoiseMap(int32 Width, int32 Height, const FN
 			}
 
 			AsyncTask(ENamedThreads::GameThread,
-				[NoiseMap = MoveTemp(NoiseMap), Callback = MoveTemp(Callback), ProfilingContext, GenerationEndTime]() mutable
+				[Payload = MoveTemp(Payload), Callback = MoveTemp(Callback), ProfilingContext, GenerationEndTime]() mutable
 				{
 					if (GenerationEndTime > 0.0 && ProfilingContext.IsValid())
 					{
@@ -56,13 +97,13 @@ void FTerrainGenerationTask::RequestNoiseMap(int32 Width, int32 Height, const FN
 
 					if (Callback)
 					{
-						Callback(MoveTemp(NoiseMap));
+						Callback(MoveTemp(Payload));
 					}
 				});
 		});
 }
 
-void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainMeshData)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
+void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
 {
 	ProfilingContext.LOD = LevelOfDetail;
 
@@ -78,12 +119,26 @@ void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float Ce
 		? ETerrainProfilingOperation::CollisionResultDelivery
 		: ETerrainProfilingOperation::MeshResultDelivery;
 
+	const ETerrainAsyncMemoryCategory InputMemoryCategory = bCollisionMesh
+		? ETerrainAsyncMemoryCategory::CollisionWorkerInput
+		: ETerrainAsyncMemoryCategory::VisualMeshWorkerInput;
+
+	const ETerrainAsyncMemoryCategory ResultMemoryCategory = bCollisionMesh
+		? ETerrainAsyncMemoryCategory::CollisionResult
+		: ETerrainAsyncMemoryCategory::VisualMeshResult;
+
 	const double DispatchTime = ProfilingContext.IsValid()
 		? FPlatformTime::Seconds()
 		: 0.0;
 
+	FTerrainTrackedNoiseMapPtr InputPayload =
+		MakeShared<TTerrainTrackedPayload<FNoiseMap>, ESPMode::ThreadSafe>(
+			ProfilingContext.MemoryTracker,
+			InputMemoryCategory,
+			NoiseMap);
+
 	Async(EAsyncExecution::ThreadPool,
-		[NoiseMap, CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, Callback = MoveTemp(Callback)]() mutable
+		[InputPayload = MoveTemp(InputPayload), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, ResultMemoryCategory, Callback = MoveTemp(Callback)]() mutable
 		{
 			if (DispatchTime > 0.0 && ProfilingContext.IsValid())
 			{
@@ -98,7 +153,7 @@ void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float Ce
 				: 0.0;
 
 			FTerrainMeshData MeshData(
-				NoiseMap,
+				InputPayload->GetData(),
 				CellSize,
 				HeightMultiplier,
 				HeightCurve,
@@ -107,6 +162,12 @@ void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float Ce
 			const double GenerationEndTime = GenerationStartTime > 0.0
 				? FPlatformTime::Seconds()
 				: 0.0;
+
+			FTerrainTrackedMeshDataPtr ResultPayload =
+				MakeShared<TTerrainTrackedPayload<FTerrainMeshData>, ESPMode::ThreadSafe>(
+					ProfilingContext.MemoryTracker,
+					ResultMemoryCategory,
+					MoveTemp(MeshData));
 
 			if (GenerationStartTime > 0.0)
 			{
@@ -117,7 +178,7 @@ void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float Ce
 			}
 
 			AsyncTask(ENamedThreads::GameThread,
-				[MeshData = MoveTemp(MeshData), Callback = MoveTemp(Callback), ProfilingContext, GenerationEndTime, DeliveryOperation]() mutable
+				[ResultPayload = MoveTemp(ResultPayload), Callback = MoveTemp(Callback), ProfilingContext, GenerationEndTime, DeliveryOperation]() mutable
 				{
 					if (GenerationEndTime > 0.0 && ProfilingContext.IsValid())
 					{
@@ -129,7 +190,7 @@ void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float Ce
 
 					if (Callback)
 					{
-						Callback(MoveTemp(MeshData));
+						Callback(MoveTemp(ResultPayload));
 					}
 				});
 		});

@@ -356,6 +356,8 @@ void FPWGMonitorSession::RefreshSnapshot()
 
 	bHasValidSnapshot = true;
 
+	RefreshMemorySnapshot();
+
 	Manager->BuildProfilingSnapshot(ProfilingSnapshot);
 
 	bHasValidProfilingSnapshot = !ProfilingSnapshot.OperationStatistics.IsEmpty();
@@ -376,6 +378,8 @@ void FPWGMonitorSession::InvalidateSnapshot()
 	}
 
 	bHasValidProfilingSnapshot = false;
+
+	InvalidateMemorySnapshot();
 }
 
 bool FPWGMonitorSession::Tick(float DeltaTime)
@@ -485,4 +489,80 @@ bool FPWGMonitorSession::HasValidProfilingSnapshot() const
 const FTerrainProfilingSnapshot& FPWGMonitorSession::GetProfilingSnapshot() const
 {
 	return ProfilingSnapshot;
+}
+
+void FPWGMonitorSession::RefreshMemorySnapshot()
+{
+	check(IsInGameThread());
+
+	if (!IsSessionActive() || !SelectedManager.IsValid())
+	{
+		InvalidateMemorySnapshot();
+
+		return;
+	}
+
+	const ATerrainManager* Manager = SelectedManager->Manager.Get();
+
+	if (!IsValid(Manager) || Manager->IsActorBeingDestroyed())
+	{
+		InvalidateMemorySnapshot();
+
+		return;
+	}
+
+	const double CurrentTime = FPlatformTime::Seconds();
+
+	if (bHasValidMemorySnapshot
+		&& CurrentTime - LastMemorySnapshotTime < MemorySnapshotInterval)
+	{
+		return;
+	}
+
+	Manager->BuildMemorySnapshot(MemorySnapshot);
+
+	LastMemorySnapshotTime = CurrentTime;
+
+	bHasValidMemorySnapshot = true;
+
+	PeakMeasuredMemoryBytes = FMath::Max(
+		PeakMeasuredMemoryBytes,
+		MemorySnapshot.GetTotalMeasuredBytes());
+
+	PeakEstimatedTextureBytes = FMath::Max(
+		PeakEstimatedTextureBytes,
+		MemorySnapshot.GetTotalEstimatedTextureBytes());
+}
+
+void FPWGMonitorSession::InvalidateMemorySnapshot()
+{
+	MemorySnapshot.Reset();
+
+	bHasValidMemorySnapshot = false;
+
+	PeakMeasuredMemoryBytes = 0;
+
+	PeakEstimatedTextureBytes = 0;
+
+	LastMemorySnapshotTime = 0.0;
+}
+
+bool FPWGMonitorSession::HasValidMemorySnapshot() const
+{
+	return bHasValidMemorySnapshot;
+}
+
+const FTerrainMemorySnapshot& FPWGMonitorSession::GetMemorySnapshot() const
+{
+	return MemorySnapshot;
+}
+
+uint64 FPWGMonitorSession::GetPeakMeasuredMemoryBytes() const
+{
+	return PeakMeasuredMemoryBytes;
+}
+
+uint64 FPWGMonitorSession::GetPeakEstimatedTextureBytes() const
+{
+	return PeakEstimatedTextureBytes;
 }

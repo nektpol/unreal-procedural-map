@@ -39,8 +39,16 @@ public:
 	int32 GetPendingTaskCount(ETerrainGenerationTaskType Type) const;
 	int32 GetActiveTaskCount(ETerrainGenerationTaskType Type) const;
 	int32 GetCompletedResultCount() const;
+	
+	FTerrainProfilerPtr GetProfiler() const;
+	uint64 GetContainerAllocatedBytes() const;
+	FTerrainAsyncMemoryTrackerPtr GetMemoryTracker() const;
+	void BuildAsyncMemorySnapshot(FTerrainAsyncMemorySnapshot& OutSnapshot) const;
 
 private:
+	
+	static void ApplyProfiledResult(ETerrainGenerationTaskType Type, const FTerrainProfilingContext& ProfilingContext, FApplyResult& ApplyResult);
+	
 	struct FQueuedTask
 	{
 		FIntPoint ChunkCoord = FIntPoint::ZeroValue;
@@ -93,5 +101,7 @@ private:
 	int32 FindHighestPriorityCompletedResult() const;
 
 	void DiscardInvalidCompletedResults();
+	
+	FTerrainAsyncMemoryTrackerPtr MemoryTracker = MakeShared<FTerrainAsyncMemoryTracker, ESPMode::ThreadSafe>();
 
 };

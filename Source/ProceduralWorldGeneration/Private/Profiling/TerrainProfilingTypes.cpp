@@ -63,7 +63,25 @@ const TCHAR* GetTerrainProfilingOperationName(ETerrainProfilingOperation Operati
 
 		PWG_OPERATION_NAME(ProceduralSurfaceEvaluation)
 		PWG_OPERATION_NAME(LoadedSurfaceEvaluation)
-
+		
+		PWG_OPERATION_NAME(ChunkParameterAssignment)
+		PWG_OPERATION_NAME(ChunkRequestInvalidation)
+		PWG_OPERATION_NAME(ChunkNoiseDataRelease)
+		PWG_OPERATION_NAME(ChunkVisualMeshClear)
+		PWG_OPERATION_NAME(ChunkCollisionMeshClear)
+		PWG_OPERATION_NAME(ChunkVisibilityTransition)
+		PWG_OPERATION_NAME(ChunkLODTransition)
+		PWG_OPERATION_NAME(ChunkCollisionStateUpdate)
+		PWG_OPERATION_NAME(ChunkMaterialInitialization)
+		PWG_OPERATION_NAME(ChunkTextureRelease)
+		PWG_OPERATION_NAME(ChunkDebugTintClear)
+		PWG_OPERATION_NAME(ChunkEndPlay)
+		
+		PWG_OPERATION_NAME(VisualMeshSectionCreation)
+		PWG_OPERATION_NAME(TextureMaterialAssignment)
+		PWG_OPERATION_NAME(PlaneMeshCreation)
+		
+		PWG_OPERATION_NAME(MemorySnapshotCreation)
 	default:
 		return TEXT("Unknown");
 	}

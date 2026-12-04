@@ -28,6 +28,24 @@ namespace
 		default: return ETerrainProfilingOperation::Count;
 		}
 	}
+	
+	ETerrainProfilingOperation GetSubmissionOperation(ETerrainGenerationTaskType Type)
+	{
+		switch (Type)
+		{
+		case ETerrainGenerationTaskType::Noise:
+			return ETerrainProfilingOperation::NoiseSubmission;
+
+		case ETerrainGenerationTaskType::Mesh:
+			return ETerrainProfilingOperation::MeshSubmission;
+
+		case ETerrainGenerationTaskType::Collision:
+			return ETerrainProfilingOperation::CollisionSubmission;
+
+		default:
+			return ETerrainProfilingOperation::Count;
+		}
+	}
 }
 
 void FTerrainGenerationScheduler::SetProfiler(const FTerrainProfilerPtr& InProfiler)
@@ -48,12 +66,16 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const
 	FQueuedTask Task;
 
 	Task.ChunkCoord = ChunkCoord;
+
 	Task.IsRequestValid = MoveTemp(IsRequestValid);
+
 	Task.StartTask = MoveTemp(StartTask);
 
 	Task.ProfilingContext.ChunkCoordinate = ChunkCoord;
 	Task.ProfilingContext.LOD = LOD;
 	Task.ProfilingContext.RequestID = ++NextProfilingRequestID;
+
+	Task.ProfilingContext.MemoryTracker = MemoryTracker;
 
 	if (Profiler.IsValid())
 	{
@@ -62,7 +84,9 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const
 		if (Token != 0)
 		{
 			Task.ProfilingContext.Profiler = Profiler;
+
 			Task.ProfilingContext.RecordingToken = Token;
+
 			Task.EnqueueTimeSeconds = FPlatformTime::Seconds();
 		}
 	}
@@ -86,10 +110,7 @@ void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskT
 
 	if (!bSubmissionBudgetEnabled)
 	{
-		if (ApplyResult)
-		{
-			ApplyResult();
-		}
+		ApplyProfiledResult(Type, ProfilingContext, ApplyResult);
 
 		if (Completion)
 		{
@@ -109,6 +130,7 @@ void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskT
 	{
 		Task.EnqueueTimeSeconds = FPlatformTime::Seconds();
 	}
+
 	Task.IsRequestValid = MoveTemp(IsRequestValid);
 	Task.ApplyResult = MoveTemp(ApplyResult);
 	Task.Completion = MoveTemp(Completion);
@@ -242,10 +264,16 @@ void FTerrainGenerationScheduler::ProcessCompletedResults()
 		{
 			if (Task.ProfilingContext.IsValid())
 			{
-				Task.ProfilingContext.RecordDuration(GetSubmissionWaitOperation(Task.Type), Task.EnqueueTimeSeconds, FPlatformTime::Seconds());
+				Task.ProfilingContext.RecordDuration(
+					GetSubmissionWaitOperation(Task.Type),
+					Task.EnqueueTimeSeconds,
+					FPlatformTime::Seconds());
 			}
 
-			Task.ApplyResult();
+			ApplyProfiledResult(
+				Task.Type,
+				Task.ProfilingContext,
+				Task.ApplyResult);
 
 			++ProcessedResults;
 		}
@@ -354,6 +382,29 @@ int32 FTerrainGenerationScheduler::GetCompletedResultCount() const
 	return CompletedResults.Num();
 }
 
+FTerrainProfilerPtr FTerrainGenerationScheduler::GetProfiler() const
+{
+	check(IsInGameThread());
+
+	return Profiler;
+}
+
+uint64 FTerrainGenerationScheduler::GetContainerAllocatedBytes() const
+{
+	check(IsInGameThread());
+
+	uint64 AllocatedBytes = static_cast<uint64>(
+		CompletedResults.GetAllocatedSize());
+
+	for (int32 Index = 0; Index < TaskTypeCount; ++Index)
+	{
+		AllocatedBytes += static_cast<uint64>(
+			Queues[Index].GetAllocatedSize());
+	}
+
+	return AllocatedBytes;
+}
+
 void FTerrainGenerationScheduler::SetPriorityProvider(FPriorityProvider InPriorityProvider)
 {
 	check(IsInGameThread());
@@ -423,5 +474,51 @@ void FTerrainGenerationScheduler::DiscardInvalidCompletedResults()
 	for (FCompletion& Completion : DiscardedCompletions)
 	{
 		Completion();
+	}
+}
+
+void FTerrainGenerationScheduler::ApplyProfiledResult(ETerrainGenerationTaskType Type, const FTerrainProfilingContext& ProfilingContext, FApplyResult& ApplyResult)
+{
+	check(IsInGameThread());
+
+	if (!ApplyResult)
+	{
+		return;
+	}
+
+	if (!ProfilingContext.IsValid())
+	{
+		ApplyResult();
+
+		return;
+	}
+
+	const ETerrainProfilingOperation Operation = GetSubmissionOperation(Type);
+
+	const double StartTime = FPlatformTime::Seconds();
+
+	ApplyResult();
+
+	const double EndTime = FPlatformTime::Seconds();
+
+	ProfilingContext.RecordDuration(Operation, StartTime, EndTime);
+}
+
+FTerrainAsyncMemoryTrackerPtr FTerrainGenerationScheduler::GetMemoryTracker() const
+{
+	check(IsInGameThread());
+
+	return MemoryTracker;
+}
+
+void FTerrainGenerationScheduler::BuildAsyncMemorySnapshot(FTerrainAsyncMemorySnapshot& OutSnapshot) const
+{
+	check(IsInGameThread());
+
+	OutSnapshot = FTerrainAsyncMemorySnapshot();
+
+	if (MemoryTracker.IsValid())
+	{
+		MemoryTracker->BuildSnapshot(OutSnapshot);
 	}
 }

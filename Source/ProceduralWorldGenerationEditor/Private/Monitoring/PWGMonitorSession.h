@@ -7,6 +7,7 @@
 #include "Profiling/PWGFrameProfiler.h"
 #include "Debug/TerrainDebugSnapshot.h"
 #include "Profiling/TerrainProfilingTypes.h"
+#include "Profiling/TerrainMemoryTypes.h"
 
 class ATerrainManager;
 class UWorld;
@@ -72,6 +73,14 @@ public:
 	bool HasValidProfilingSnapshot() const;
 
 	const FTerrainProfilingSnapshot& GetProfilingSnapshot() const;
+	
+	bool HasValidMemorySnapshot() const;
+
+	const FTerrainMemorySnapshot& GetMemorySnapshot() const;
+
+	uint64 GetPeakMeasuredMemoryBytes() const;
+
+	uint64 GetPeakEstimatedTextureBytes() const;
 
 private:
 	EPWGMonitorSessionState SessionState = EPWGMonitorSessionState::Inactive;
@@ -123,4 +132,20 @@ private:
 	FTerrainProfilingSnapshot ProfilingSnapshot;
 
 	bool bHasValidProfilingSnapshot = false;
+	
+	FTerrainMemorySnapshot MemorySnapshot;
+
+	bool bHasValidMemorySnapshot = false;
+
+	uint64 PeakMeasuredMemoryBytes = 0;
+
+	uint64 PeakEstimatedTextureBytes = 0;
+
+	double LastMemorySnapshotTime = 0.0;
+
+	static constexpr double MemorySnapshotInterval = 1.0;
+
+	void RefreshMemorySnapshot();
+
+	void InvalidateMemorySnapshot();
 };

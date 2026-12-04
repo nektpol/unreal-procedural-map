@@ -103,6 +103,14 @@ int32 FTerrainProfiler::GetHistoryCapacity() const
 	return HistoryCapacity;
 }
 
+uint64 FTerrainProfiler::GetAllocatedBytes() const
+{
+	FScopeLock Lock(&DataLock);
+
+	return static_cast<uint64>(OperationStatistics.GetAllocatedSize())
+		+ static_cast<uint64>(SampleHistory.GetAllocatedSize());
+}
+
 void FTerrainProfiler::RecordSample(uint64 RecordingToken, FTerrainProfilingSample Sample)
 {
 	if (RecordingToken == 0 || GetRecordingToken() != RecordingToken)

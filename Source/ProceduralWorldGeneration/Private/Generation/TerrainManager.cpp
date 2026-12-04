@@ -4,6 +4,7 @@
 #include "Generation/TerrainManager.h"
 
 #include "EngineUtils.h"
+#include "HAL/PlatformTime.h"
 #include "LogCategories.h"
 #include "Curves/CurveFloat.h"
 #include "Terrain/TerrainCoordinateUtility.h"
@@ -611,8 +612,10 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 	if (IsValid(Chunk))
 	{
 		Chunk->SetActorTransform(ChunkTransform);
-		Chunk->SetChunkParameters(ChunkParams);
+
+		Chunk->SetGenerationScheduler(GenerationScheduler);
 		Chunk->SetChunkCoordinate(ChunkCoord);
+		Chunk->SetChunkParameters(ChunkParams);
 	}
 	else
 	{
@@ -629,15 +632,19 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 			SpawnParameters.ObjectFlags |= RF_Transient | RF_DuplicateTransient;
 		}
 
-		Chunk = GetWorld()->SpawnActor<ATerrainChunk>(ATerrainChunk::StaticClass(), ChunkTransform, SpawnParameters);
+		Chunk = GetWorld()->SpawnActor<ATerrainChunk>(
+			ATerrainChunk::StaticClass(),
+			ChunkTransform,
+			SpawnParameters);
 
 		if (!IsValid(Chunk))
 		{
 			return nullptr;
 		}
 
-		Chunk->SetChunkParameters(ChunkParams);
+		Chunk->SetGenerationScheduler(GenerationScheduler);
 		Chunk->SetChunkCoordinate(ChunkCoord);
+		Chunk->SetChunkParameters(ChunkParams);
 
 		Chunk->FinishSpawning(ChunkTransform);
 
@@ -649,7 +656,6 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 #endif
 
 	Chunk->SetChunkVisible(false);
-	Chunk->SetGenerationScheduler(GenerationScheduler);
 
 	return Chunk;
 }
@@ -1391,6 +1397,211 @@ void ATerrainManager::BuildProfilingSnapshot(FTerrainProfilingSnapshot& OutSnaps
 	}
 
 	OutSnapshot.Reset();
+}
+
+uint64 ATerrainManager::GetContainerAllocatedBytes() const
+{
+	check(IsInGameThread());
+
+	return static_cast<uint64>(TerrainMap.GetAllocatedSize())
+		+ static_cast<uint64>(ChunkPool.GetAllocatedSize())
+		+ static_cast<uint64>(LastFrameVisibleTerrainChunks.GetAllocatedSize())
+		+ static_cast<uint64>(LODSettings.GetAllocatedSize())
+		+ static_cast<uint64>(StreamingSources.GetAllocatedSize())
+		+ static_cast<uint64>(StreamingSourceOwners.GetAllocatedSize())
+		+ static_cast<uint64>(StreamingRequirements.GetAllocatedSize())
+		+ static_cast<uint64>(ReadinessRequests.GetAllocatedSize())
+		+ static_cast<uint64>(LastReportedReadyChunks.GetAllocatedSize());
+}
+
+void ATerrainManager::BuildMemorySnapshot(FTerrainMemorySnapshot& OutSnapshot) const
+{
+	check(IsInGameThread());
+
+	PWG_PROFILE_SCOPE(TerrainProfiler, MemorySnapshotCreation);
+
+	OutSnapshot.Reset();
+
+	OutSnapshot.TimestampSeconds = FPlatformTime::Seconds();
+
+	for (const auto& Pair : TerrainMap)
+	{
+		const ATerrainChunk* Chunk = Pair.Value.Get();
+
+		if (!IsValid(Chunk))
+		{
+			continue;
+		}
+
+		FTerrainChunkMemoryData ChunkMemory;
+
+		Chunk->BuildMemorySnapshot(ChunkMemory);
+
+		OutSnapshot.AssignedChunks.Accumulate(ChunkMemory);
+
+		++OutSnapshot.AssignedChunkCount;
+	}
+
+	for (const auto& ChunkPtr : ChunkPool)
+	{
+		const ATerrainChunk* Chunk = ChunkPtr.Get();
+
+		if (!IsValid(Chunk))
+		{
+			continue;
+		}
+
+		FTerrainChunkMemoryData ChunkMemory;
+
+		Chunk->BuildMemorySnapshot(ChunkMemory);
+
+		OutSnapshot.PooledChunks.Accumulate(ChunkMemory);
+
+		++OutSnapshot.PooledChunkCount;
+	}
+
+	OutSnapshot.ManagerContainerBytes = GetContainerAllocatedBytes();
+
+	if (GenerationScheduler.IsValid())
+	{
+		OutSnapshot.SchedulerContainerBytes =
+			GenerationScheduler->GetContainerAllocatedBytes();
+
+		GenerationScheduler->BuildAsyncMemorySnapshot(
+			OutSnapshot.AsyncMemory);
+	}
+
+	if (TerrainProfiler.IsValid())
+	{
+		OutSnapshot.ProfilerAllocatedBytes =
+			TerrainProfiler->GetAllocatedBytes();
+	}
+}
+
+void ATerrainManager::PrintMemoryStatistics() const
+{
+	FTerrainMemorySnapshot Snapshot;
+
+	BuildMemorySnapshot(Snapshot);
+
+	auto LogMemoryEntry = [](const TCHAR* Name, uint64 Bytes)
+	{
+		UE_LOG(
+			LogTemp,
+			Display,
+			TEXT("%-32s | %10.3f MiB | %llu bytes"),
+			Name,
+			static_cast<double>(Bytes) / (1024.0 * 1024.0),
+			static_cast<unsigned long long>(Bytes));
+	};
+
+	auto LogAsyncMemory = [&Snapshot](const TCHAR* Name, ETerrainAsyncMemoryCategory Category)
+	{
+		const FTerrainAsyncMemoryStatistics& Statistics =
+			Snapshot.AsyncMemory.GetStatistics(Category);
+
+		UE_LOG(
+			LogTemp,
+			Display,
+			TEXT("%-32s | Current: %8.3f MiB | Peak: %8.3f MiB | Active: %llu | Total payloads: %llu"),
+			Name,
+			static_cast<double>(Statistics.CurrentBytes) / (1024.0 * 1024.0),
+			static_cast<double>(Statistics.PeakBytes) / (1024.0 * 1024.0),
+			static_cast<unsigned long long>(Statistics.ActivePayloads),
+			static_cast<unsigned long long>(Statistics.TotalRegisteredPayloads));
+	};
+
+	UE_LOG(LogTemp, Display, TEXT("========== PWG MEMORY =========="));
+
+	UE_LOG(LogTemp, Display, TEXT("Assigned chunks: %d"), Snapshot.AssignedChunkCount);
+
+	UE_LOG(LogTemp, Display, TEXT("Pooled chunks: %d"), Snapshot.PooledChunkCount);
+
+	UE_LOG(LogTemp, Display, TEXT(""));
+
+	LogMemoryEntry(TEXT("Assigned chunks"), Snapshot.GetAssignedChunkBytes());
+
+	LogMemoryEntry(TEXT("Pooled chunks"), Snapshot.GetPooledChunkBytes());
+
+	LogMemoryEntry(TEXT("Noise values and colors"), Snapshot.GetTotalNoiseBytes());
+
+	LogMemoryEntry(TEXT("Visual mesh buffers"), Snapshot.GetTotalVisualMeshBytes());
+
+	LogMemoryEntry(TEXT("Collision mesh buffers"), Snapshot.GetTotalCollisionMeshBytes());
+
+	LogMemoryEntry(
+		TEXT("Cached mesh arrays"),
+		Snapshot.AssignedChunks.CachedMeshDataBytes
+		+ Snapshot.PooledChunks.CachedMeshDataBytes);
+
+	LogMemoryEntry(TEXT("Manager containers"), Snapshot.ManagerContainerBytes);
+
+	LogMemoryEntry(TEXT("Scheduler containers"), Snapshot.SchedulerContainerBytes);
+
+	LogMemoryEntry(TEXT("Profiler arrays"), Snapshot.ProfilerAllocatedBytes);
+
+	UE_LOG(LogTemp, Display, TEXT(""));
+	UE_LOG(LogTemp, Display, TEXT("ASYNCHRONOUS PAYLOADS"));
+
+	LogAsyncMemory(TEXT("Visual mesh worker input"), ETerrainAsyncMemoryCategory::VisualMeshWorkerInput);
+
+	LogAsyncMemory(TEXT("Collision worker input"), ETerrainAsyncMemoryCategory::CollisionWorkerInput);
+
+	LogAsyncMemory(TEXT("Noise results"), ETerrainAsyncMemoryCategory::NoiseResult);
+
+	LogAsyncMemory(TEXT("Visual mesh results"), ETerrainAsyncMemoryCategory::VisualMeshResult);
+
+	LogAsyncMemory(TEXT("Collision results"), ETerrainAsyncMemoryCategory::CollisionResult);
+
+	UE_LOG(LogTemp, Display, TEXT(""));
+
+	LogMemoryEntry(TEXT("Resident measured allocations"), Snapshot.GetTotalResidentMeasuredBytes());
+
+	LogMemoryEntry(TEXT("Current async allocations"), Snapshot.GetTotalAsyncBytes());
+
+	LogMemoryEntry(TEXT("Peak async allocations"), Snapshot.GetPeakAsyncBytes());
+
+	LogMemoryEntry(TEXT("Total measured allocations"), Snapshot.GetTotalMeasuredBytes());
+
+	LogMemoryEntry(TEXT("Estimated texture payload"), Snapshot.GetTotalEstimatedTextureBytes());
+
+	UE_LOG(
+		LogTemp,
+		Display,
+		TEXT("Active async payloads: %llu"),
+		static_cast<unsigned long long>(Snapshot.AsyncMemory.Total.ActivePayloads));
+
+	UE_LOG(
+		LogTemp,
+		Display,
+		TEXT("Total registered async payloads: %llu"),
+		static_cast<unsigned long long>(Snapshot.AsyncMemory.Total.TotalRegisteredPayloads));
+
+	UE_LOG(
+		LogTemp,
+		Display,
+		TEXT("Visual vertices: %llu"),
+		static_cast<unsigned long long>(
+			Snapshot.AssignedChunks.VisualMesh.VertexCount
+			+ Snapshot.PooledChunks.VisualMesh.VertexCount));
+
+	UE_LOG(
+		LogTemp,
+		Display,
+		TEXT("Visual triangles: %llu"),
+		static_cast<unsigned long long>(
+			Snapshot.AssignedChunks.VisualMesh.GetTriangleCount()
+			+ Snapshot.PooledChunks.VisualMesh.GetTriangleCount()));
+
+	UE_LOG(
+		LogTemp,
+		Display,
+		TEXT("Collision triangles: %llu"),
+		static_cast<unsigned long long>(
+			Snapshot.AssignedChunks.CollisionMesh.GetTriangleCount()
+			+ Snapshot.PooledChunks.CollisionMesh.GetTriangleCount()));
+
+	UE_LOG(LogTemp, Display, TEXT("================================"));
 }
 
 void ATerrainManager::PrintProfilingStatistics() const

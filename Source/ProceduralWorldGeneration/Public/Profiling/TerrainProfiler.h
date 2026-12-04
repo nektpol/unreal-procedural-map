@@ -34,6 +34,8 @@ public:
 	void CopyRecentSamples(TArray<FTerrainProfilingSample>& OutSamples, int32 MaxSamples = INDEX_NONE) const;
 
 	int32 GetHistoryCapacity() const;
+	
+	uint64 GetAllocatedBytes() const;
 
 private:
 	mutable FCriticalSection DataLock;

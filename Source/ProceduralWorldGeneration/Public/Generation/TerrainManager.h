@@ -15,6 +15,7 @@
 #include "Terrain/TerrainStreamingPriority.h"
 #include "TerrainGenerationScheduler.h"
 #include "Profiling/TerrainProfiler.h"
+#include "Profiling/TerrainMemoryTypes.h"
 #include "TerrainManager.generated.h"
 
 class ATerrainChunk;
@@ -125,6 +126,11 @@ public:
 	
 	UFUNCTION(CallInEditor, Category = "Terrain|Profiling")
 	void PrintProfilingStatistics() const;
+	
+	void BuildMemorySnapshot(FTerrainMemorySnapshot& OutSnapshot) const;
+
+	UFUNCTION(CallInEditor, Category = "Terrain|Profiling")
+	void PrintMemoryStatistics() const;
 	
 protected:
 	virtual void BeginPlay() override;
@@ -247,4 +253,6 @@ private:
 
 	UPROPERTY(EditAnywhere, Category = "Terrain|Profiling", meta = (ClampMin = "0", ClampMax = "1000000"))
 	int32 ProfilingHistoryCapacity = 16384;
+	
+	uint64 GetContainerAllocatedBytes() const;
 };

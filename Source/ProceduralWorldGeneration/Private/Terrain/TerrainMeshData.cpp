@@ -188,6 +188,16 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	check(Normals.Num() == Vertices.Num());
 }
 
+uint64 FTerrainMeshData::GetAllocatedBytes() const
+{
+	return static_cast<uint64>(Vertices.GetAllocatedSize())
+		+ static_cast<uint64>(Triangles.GetAllocatedSize())
+		+ static_cast<uint64>(UVs.GetAllocatedSize())
+		+ static_cast<uint64>(Normals.GetAllocatedSize())
+		+ static_cast<uint64>(Tangents.GetAllocatedSize())
+		+ static_cast<uint64>(VertexColors.GetAllocatedSize());
+}
+
 void FTerrainMeshData::AddTriangle(int32 IndexA, int32 IndexB, int32 IndexC)
 {
 	Triangles.Add(IndexA);

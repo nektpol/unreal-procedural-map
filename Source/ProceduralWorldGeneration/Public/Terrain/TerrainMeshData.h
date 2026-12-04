@@ -39,6 +39,8 @@ public:
 		const int32 InLevelOfDetail = 0
 		);
 	
+	uint64 GetAllocatedBytes() const;
+	
 private:
 	UPROPERTY()
 	TArray<FVector> Vertices;
