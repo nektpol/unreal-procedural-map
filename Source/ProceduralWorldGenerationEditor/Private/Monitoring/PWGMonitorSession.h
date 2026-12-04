@@ -11,6 +11,7 @@
 #include "Monitoring/PWGMonitorRecordingTypes.h"
 #include "Profiling/TerrainProfiler.h"
 #include "Profiling/TerrainRequestTracker.h"
+#include "Recording/PWGSessionRecorder.h"
 
 class ATerrainManager;
 class UWorld;
@@ -46,6 +47,8 @@ public:
 	bool CanStartRecording() const;
 	bool IsAutomaticPIEEnabled() const { return bAutomaticPIE; }
 	void SetAutomaticPIEEnabled(bool bEnabled);
+	FString GetExportDirectory() const;
+	FString GetExportStatusText() const;
 	const FPWGMonitorRecordingInfo& GetRecordingInfo() const { return RecordingInfo; }
 	const FPWGMonitorCompletedRecording& GetCompletedRecording() const { return CompletedRecording; }
 
@@ -123,6 +126,13 @@ private:
 	FPWGMonitorRecordingInfo RecordingInfo;
 	FPWGMonitorCompletedRecording CompletedRecording;
 	FTerrainProfilerPtr RecordingProfiler;
+	TArray<TUniquePtr<FPWGSessionRecorder>> ExportRecorders;
+	FPWGSessionRecorder* ActiveExportRecorder = nullptr;
+	FString LastReportedExportStatus;
+	double ExportTimingStartSeconds = 0.0;
+	double LastTerrainSnapshotTime = 0.0;
+	void CaptureExport(bool bFinal = false, bool bFreshTerrain = true);
+	void PruneExportRecorders();
 	uint64 CorrelationRecordingToken = 0;
 	FDelegateHandle HitchRecordedHandle;
 	FPWGHitchCorrelationHistory HitchCorrelation;

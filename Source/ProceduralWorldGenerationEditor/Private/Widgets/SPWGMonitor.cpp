@@ -453,6 +453,7 @@ FText SPWGMonitor::GetContentText() const
 	{
 		Text += TEXT("Terrain timing includes samples from before monitor recording began.\n");
 	}
+	Text += FString::Printf(TEXT("Export: %s\nDirectory: %s\n"), *MonitorSession->GetExportStatusText(), *MonitorSession->GetExportDirectory());
 	Text += TEXT("\n");
 	Text += BuildFrameStatisticsText() + TEXT("\n");
 	Text += BuildHitchStatisticsText() + TEXT("\n");

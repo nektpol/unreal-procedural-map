@@ -69,6 +69,14 @@ void FPWGMonitorSession::Shutdown()
 	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
 	StopSession(EPWGMonitorRecordingEndReason::ModuleShutdown);
 
+	// Writer code lives in this module: drain all threads before module unload.
+	for (const auto& Recorder : ExportRecorders)
+	{
+		Recorder->Wait();
+	}
+	ActiveExportRecorder = nullptr;
+	ExportRecorders.Reset();
+
 	FrameProfiler.OnHitchRecorded.Remove(HitchRecordedHandle);
 	HitchRecordedHandle.Reset();
 	FrameProfiler.Shutdown();
@@ -107,6 +115,7 @@ void FPWGMonitorSession::HandlePIEPaused(bool bIsSimulating)
 	}
 
 	SessionState = EPWGMonitorSessionState::Paused;
+	if (ActiveExportRecorder) ActiveExportRecorder->Event(TEXT("PIEPaused"));
 
 	FrameProfiler.PauseRecording();
 
@@ -125,6 +134,7 @@ void FPWGMonitorSession::HandlePIEResumed(bool bIsSimulating)
 	}
 
 	SessionState = EPWGMonitorSessionState::Running;
+	if (ActiveExportRecorder) ActiveExportRecorder->Event(TEXT("PIEResumed"));
 
 	FrameProfiler.ResumeRecording();
 
@@ -176,6 +186,11 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 	}
 	FrameProfiler.BuildSnapshot(FrameSnapshot);
 	RefreshSnapshot();
+	ExportTimingStartSeconds = ProfilingSnapshot.StartTimeSeconds;
+	ExportRecorders.Add(MakeUnique<FPWGSessionRecorder>(RecordingInfo, FrameProfiler.GetHitchThreshold()));
+	ActiveExportRecorder = ExportRecorders.Last().Get();
+	CaptureExport();
+	PruneExportRecorders();
 	OnSelectionOptionsChanged.Broadcast();
 	OnSessionUpdated.Broadcast();
 	return true;
@@ -190,7 +205,8 @@ void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
 	}
 
 	// Capture final resident state while the actor still exists.
-	if (Reason != EPWGMonitorRecordingEndReason::WorldDestroyed && IsSelectedManagerValid())
+	const bool bFreshTerrain = Reason != EPWGMonitorRecordingEndReason::WorldDestroyed && IsSelectedManagerValid();
+	if (bFreshTerrain)
 	{
 		RefreshSnapshot();
 		RefreshMemorySnapshot(true);
@@ -210,10 +226,10 @@ void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
 	}
 	CompletedRecording.RequestSnapshot = RequestSnapshot;
 	CompletedRecording.bHasRequestSnapshot = bHasValidRequestSnapshot;
-	RecordingRequestTracker.Reset();
-
 	RecordingInfo.EndTimeSeconds = FPlatformTime::Seconds();
 	RecordingInfo.EndDateTime = FDateTime::UtcNow();
+	CaptureExport(true, bFreshTerrain);
+	RecordingRequestTracker.Reset();
 	RecordingInfo.EndReason = Reason;
 	RecordingInfo.bCompleted = true;
 	FinalSessionDuration = RecordingInfo.GetDurationSeconds();
@@ -230,6 +246,11 @@ void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
 	CompletedRecording.bHasTerrainSnapshot = bHasValidSnapshot;
 	CompletedRecording.bHasProfilingSnapshot = bHasValidProfilingSnapshot;
 	CompletedRecording.bHasMemorySnapshot = bHasValidMemorySnapshot;
+	if (ActiveExportRecorder)
+	{
+		ActiveExportRecorder->Finish(CompletedRecording);
+		ActiveExportRecorder = nullptr;
+	}
 	RecordingProfiler.Reset();
 	InvalidateSnapshot();
 	SessionState = EPWGMonitorSessionState::Inactive;
@@ -431,6 +452,7 @@ void FPWGMonitorSession::RefreshSnapshot()
 		bHasValidRequestSnapshot = true;
 	}
 	Manager->BuildDebugSnapshot(Snapshot);
+	LastTerrainSnapshotTime = FPlatformTime::Seconds();
 	bHasValidSnapshot = true;
 	RefreshMemorySnapshot();
 	if (RecordingProfiler.IsValid())
@@ -482,6 +504,14 @@ bool FPWGMonitorSession::Tick(float DeltaTime)
 	{
 		RefreshSnapshot();
 		FrameProfiler.BuildSnapshot(FrameSnapshot);
+		CaptureExport();
+		OnSessionUpdated.Broadcast();
+	}
+	PruneExportRecorders();
+	const FString ExportStatus = GetExportStatusText();
+	if (ExportStatus != LastReportedExportStatus)
+	{
+		LastReportedExportStatus = ExportStatus;
 		OnSessionUpdated.Broadcast();
 	}
 	return true;
@@ -810,4 +840,41 @@ void FPWGMonitorSession::HandleHitchRecorded(const FPWGHitchSample& Hitch)
 	FPWGHitchCorrelationRecord Record = FPWGHitchCorrelator::Build(Hitch, Samples, GameThreadID, bProfilerAvailable, bRecordingCoversFrame, bHistoryMayBeIncomplete);
 	Record.CorrelationCostMs = (FPlatformTime::Seconds() - CorrelationStart) * 1000.0;
 	HitchCorrelation.Add(MoveTemp(Record));
+}
+
+
+void FPWGMonitorSession::CaptureExport(bool bFinal, bool bFreshTerrain)
+{
+	if (!ActiveExportRecorder) return;
+	// The runtime snapshot exposes its monotonic start; reject changed/reset epochs.
+	const bool bSameTimingStart = bHasValidProfilingSnapshot && ProfilingSnapshot.StartTimeSeconds == ExportTimingStartSeconds;
+	const bool bTokenMatches = RecordingProfiler.IsValid() && CorrelationRecordingToken != 0
+		&& RecordingProfiler->GetRecordingToken() == CorrelationRecordingToken;
+	// StopRecording invalidates the active token but preserves the original history.
+	const bool bTimingEpochValid = bSameTimingStart && (bFinal || bTokenMatches);
+	ActiveExportRecorder->Capture(FrameProfiler, FrameSnapshot, RecordingProfiler, ProfilingSnapshot,
+		RecordingRequestTracker, HitchCorrelation, bFreshTerrain && bHasValidSnapshot ? &Snapshot : nullptr, LastTerrainSnapshotTime,
+		bHasValidMemorySnapshot ? &MemorySnapshot : nullptr, bTimingEpochValid, bFinal,
+		bFinal && bHasValidRequestSnapshot ? &CompletedRecording.RequestSnapshot : nullptr,
+		bFinal && bHasValidRequestSnapshot ? &CompletedRecording.RecentRequestRecords : nullptr);
+}
+
+void FPWGMonitorSession::PruneExportRecorders()
+{
+	// Keep the newest recorder for display even after it finishes. Older pending
+	// writers continue independently; never destroy one while its worker is active.
+	for (int32 Index = ExportRecorders.Num() - 2; Index >= 0; --Index)
+	{
+		if (ExportRecorders[Index]->IsFinished()) ExportRecorders.RemoveAt(Index);
+	}
+}
+
+FString FPWGMonitorSession::GetExportDirectory() const
+{
+	return ExportRecorders.IsEmpty() ? FString() : ExportRecorders.Last()->GetDirectory();
+}
+
+FString FPWGMonitorSession::GetExportStatusText() const
+{
+	return ExportRecorders.IsEmpty() ? FString() : ExportRecorders.Last()->GetStatusText();
 }
