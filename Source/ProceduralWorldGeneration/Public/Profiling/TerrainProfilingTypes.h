@@ -60,8 +60,22 @@ enum class ETerrainProfilingOperation : uint8
 	DebugSnapshotCreation,
 	DebugUpdate,
 
-	Count
+	// Terrain Lifecycle
+	TerrainGeneration,
+	TerrainClear,
+	ChunkSpawn,
+	ChunkDestruction,
+	ChunkDiscovery,
+	ChunkAssignment,
+
+	// Terrain Queries
+	ProceduralSurfaceEvaluation,
+	LoadedSurfaceEvaluation,
+
+Count
 };
+
+PROCEDURALWORLDGENERATION_API const TCHAR* GetTerrainProfilingOperationName(ETerrainProfilingOperation Operation);
 
 struct PROCEDURALWORLDGENERATION_API FTerrainProfilingStatistics
 {

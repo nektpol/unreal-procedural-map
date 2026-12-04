@@ -339,6 +339,7 @@ void FPWGMonitorSession::RefreshSnapshot()
 	if (!IsSessionActive() || !SelectedManager.IsValid())
 	{
 		InvalidateSnapshot();
+
 		return;
 	}
 
@@ -347,12 +348,17 @@ void FPWGMonitorSession::RefreshSnapshot()
 	if (!IsValid(Manager) || Manager->IsActorBeingDestroyed())
 	{
 		InvalidateSnapshot();
+
 		return;
 	}
 
 	Manager->BuildDebugSnapshot(Snapshot);
 
 	bHasValidSnapshot = true;
+
+	Manager->BuildProfilingSnapshot(ProfilingSnapshot);
+
+	bHasValidProfilingSnapshot = !ProfilingSnapshot.OperationStatistics.IsEmpty();
 }
 
 void FPWGMonitorSession::InvalidateSnapshot()
@@ -363,6 +369,13 @@ void FPWGMonitorSession::InvalidateSnapshot()
 	}
 
 	bHasValidSnapshot = false;
+
+	if (bHasValidProfilingSnapshot)
+	{
+		ProfilingSnapshot.Reset();
+	}
+
+	bHasValidProfilingSnapshot = false;
 }
 
 bool FPWGMonitorSession::Tick(float DeltaTime)
@@ -462,4 +475,14 @@ void FPWGMonitorSession::SetHitchThreshold(double ThresholdMs)
 	FrameProfiler.BuildSnapshot(FrameSnapshot);
 
 	OnSessionUpdated.Broadcast();
+}
+
+bool FPWGMonitorSession::HasValidProfilingSnapshot() const
+{
+	return bHasValidProfilingSnapshot;
+}
+
+const FTerrainProfilingSnapshot& FPWGMonitorSession::GetProfilingSnapshot() const
+{
+	return ProfilingSnapshot;
 }

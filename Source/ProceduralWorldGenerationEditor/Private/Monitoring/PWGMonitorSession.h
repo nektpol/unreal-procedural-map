@@ -6,6 +6,7 @@
 #include "Containers/Ticker.h"
 #include "Profiling/PWGFrameProfiler.h"
 #include "Debug/TerrainDebugSnapshot.h"
+#include "Profiling/TerrainProfilingTypes.h"
 
 class ATerrainManager;
 class UWorld;
@@ -67,6 +68,10 @@ public:
 
 	DECLARE_MULTICAST_DELEGATE(FOnSelectionOptionsChanged);
 	FOnSelectionOptionsChanged OnSelectionOptionsChanged;
+	
+	bool HasValidProfilingSnapshot() const;
+
+	const FTerrainProfilingSnapshot& GetProfilingSnapshot() const;
 
 private:
 	EPWGMonitorSessionState SessionState = EPWGMonitorSessionState::Inactive;
@@ -114,4 +119,8 @@ private:
 	void InvalidateSnapshot();
 
 	bool Tick(float DeltaTime);
+	
+	FTerrainProfilingSnapshot ProfilingSnapshot;
+
+	bool bHasValidProfilingSnapshot = false;
 };

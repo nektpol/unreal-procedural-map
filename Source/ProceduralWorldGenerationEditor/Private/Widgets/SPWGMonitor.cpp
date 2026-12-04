@@ -393,6 +393,10 @@ FText SPWGMonitor::GetContentText() const
 		Text += TEXT("\n");
 
 		Text += BuildTerrainStatisticsText();
+
+		Text += TEXT("\n");
+
+		Text += BuildProfilingStatisticsText();
 	}
 
 	return FText::FromString(Text);
@@ -524,6 +528,64 @@ FString SPWGMonitor::BuildTerrainStatisticsText() const
 	Text += FString::Printf(TEXT("Required chunks: %d\n"), Snapshot.StreamingRequirementCount);
 
 	Text += FString::Printf(TEXT("Readiness requests: %d\n"), Snapshot.ReadinessRequestCount);
+
+	return Text;
+}
+
+FString SPWGMonitor::BuildProfilingStatisticsText() const
+{
+	FString Text = TEXT("TERRAIN PROFILING\n\n");
+
+	if (!MonitorSession.IsValid() || !MonitorSession->HasValidProfilingSnapshot())
+	{
+		Text += TEXT("No terrain profiling data available.\n");
+
+		return Text;
+	}
+
+	const FTerrainProfilingSnapshot& Snapshot = MonitorSession->GetProfilingSnapshot();
+
+	Text += FString::Printf(TEXT("Recording: %s\n"), Snapshot.bEnabled ? TEXT("Enabled") : TEXT("Disabled"));
+
+	Text += FString::Printf(TEXT("Duration: %.2f s\n"), Snapshot.DurationSeconds);
+
+	Text += FString::Printf(TEXT("Total samples: %llu\n"), static_cast<unsigned long long>(Snapshot.TotalSamples));
+
+	Text += FString::Printf(TEXT("Stored samples: %d\n"), Snapshot.StoredSamples);
+
+	Text += FString::Printf(TEXT("Overwritten samples: %llu\n\n"), static_cast<unsigned long long>(Snapshot.OverwrittenSamples));
+
+	for (int32 Index = 0; Index < static_cast<int32>(ETerrainProfilingOperation::Count); ++Index)
+	{
+		const ETerrainProfilingOperation Operation = static_cast<ETerrainProfilingOperation>(Index);
+
+		const FTerrainProfilingStatistics* Statistics = Snapshot.FindStatistics(Operation);
+
+		if (!Statistics || !Statistics->HasSamples())
+		{
+			continue;
+		}
+
+		Text += FString::Printf(TEXT("%s\n"), GetTerrainProfilingOperationName(Operation));
+
+		Text += FString::Printf(
+			TEXT("  Count: %llu\n"),
+			static_cast<unsigned long long>(Statistics->SampleCount));
+
+		Text += FString::Printf(
+			TEXT("  Avg: %.4f | Max: %.4f ms\n"),
+			Statistics->GetAverageDurationMs(),
+			Statistics->MaxDurationMs);
+
+		Text += FString::Printf(
+			TEXT("  Min: %.4f | Last: %.4f ms\n"),
+			Statistics->MinDurationMs,
+			Statistics->LastDurationMs);
+
+		Text += FString::Printf(
+			TEXT("  Total: %.4f ms\n\n"),
+			Statistics->TotalDurationMs);
+	}
 
 	return Text;
 }
