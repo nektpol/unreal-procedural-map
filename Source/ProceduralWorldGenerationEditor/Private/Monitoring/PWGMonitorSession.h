@@ -52,6 +52,7 @@ public:
 	
 	const FPWGFrameProfilingSnapshot& GetFrameSnapshot() const;
 	const FPWGFrameProfiler& GetFrameProfiler() const;
+	const FPWGHitchCorrelationHistory& GetHitchCorrelation() const;
 	void SetHitchThreshold(double ThresholdMs);
 
 	EPWGMonitorSessionState GetSessionState() const;
@@ -122,6 +123,10 @@ private:
 	FPWGMonitorRecordingInfo RecordingInfo;
 	FPWGMonitorCompletedRecording CompletedRecording;
 	FTerrainProfilerPtr RecordingProfiler;
+	uint64 CorrelationRecordingToken = 0;
+	FDelegateHandle HitchRecordedHandle;
+	FPWGHitchCorrelationHistory HitchCorrelation;
+	void HandleHitchRecorded(const FPWGHitchSample& Hitch);
 	FTerrainRequestTrackerPtr RecordingRequestTracker;
 	FTerrainRequestSnapshot RequestSnapshot;
 	bool bHasValidRequestSnapshot = false;

@@ -7,6 +7,7 @@
 #include "Profiling/TerrainRequestTypes.h"
 #include "Profiling/TerrainMemoryTypes.h"
 #include "Profiling/PWGFrameProfilingTypes.h"
+#include "Profiling/PWGHitchCorrelation.h"
 
 enum class EPWGMonitorRecordingMode : uint8
 {
@@ -46,6 +47,7 @@ struct FPWGMonitorCompletedRecording
 	FTerrainRequestSnapshot RequestSnapshot;
 	TArray<FTerrainRequestRecord> RecentRequestRecords;
 	FPWGFrameProfilingSnapshot FrameSnapshot;
+	FPWGHitchCorrelationHistory HitchCorrelation;
 	uint64 PeakMeasuredMemoryBytes = 0;
 	uint64 PeakEstimatedTextureBytes = 0;
 	bool bHasTerrainSnapshot = false;

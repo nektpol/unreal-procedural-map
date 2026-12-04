@@ -43,6 +43,9 @@ public:
 
 	void CopyRecentHitches(TArray<FPWGHitchSample>& OutHitches, int32 MaxSamples = INDEX_NONE) const;
 
+	DECLARE_MULTICAST_DELEGATE_OneParam(FOnHitchRecorded, const FPWGHitchSample&);
+	FOnHitchRecorded OnHitchRecorded;
+
 private:
 	bool bInitialized = false;
 

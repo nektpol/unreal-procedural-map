@@ -456,6 +456,7 @@ FText SPWGMonitor::GetContentText() const
 	Text += TEXT("\n");
 	Text += BuildFrameStatisticsText() + TEXT("\n");
 	Text += BuildHitchStatisticsText() + TEXT("\n");
+	Text += BuildHitchCorrelationText() + TEXT("\n");
 	Text += BuildTerrainStatisticsText() + TEXT("\n");
 	Text += BuildMemoryStatisticsText() + TEXT("\n");
 	Text += BuildAsyncMemoryStatisticsText() + TEXT("\n");
@@ -838,6 +839,86 @@ FString SPWGMonitor::BuildRequestStatisticsText() const
 
 	Text += FString::Printf(TEXT("Terminal records: %llu | Stored: %d | Not retained: %llu\n"), static_cast<unsigned long long>(Requests.TotalTerminalRecords), Requests.StoredRecords, static_cast<unsigned long long>(Requests.OverwrittenRecords));
 	Text += TEXT("Requests are attributed at enqueue. Outstanding requests at stop are not classified as discarded.\n");
+	return Text;
+}
+
+FString SPWGMonitor::BuildHitchCorrelationText() const
+{
+	FString Text = TEXT("HITCH / OPERATION CORRELATION\n\n");
+	if (!MonitorSession.IsValid())
+	{
+		return Text;
+	}
+	const FPWGHitchCorrelationHistory& History = MonitorSession->GetHitchCorrelation();
+	if (History.TotalRecords == 0)
+	{
+		return Text + TEXT("No frame hitches recorded yet.\n");
+	}
+	Text += FString::Printf(TEXT("Hitches analyzed: %llu | Stored: %d | Overwritten: %llu\n"),
+		static_cast<unsigned long long>(History.TotalRecords), History.Records.Num(),
+		static_cast<unsigned long long>(History.TotalRecords - static_cast<uint64>(History.Records.Num())));
+	Text += FString::Printf(TEXT("Potentially incomplete: %llu | Profiler unavailable: %llu\n"),
+		static_cast<unsigned long long>(History.IncompleteRecords), static_cast<unsigned long long>(History.UnavailableRecords));
+	Text += FString::Printf(TEXT("Correlation cost avg: %.3f ms | Max: %.3f ms\n\n"),
+		History.TotalCorrelationCostMs / static_cast<double>(History.TotalRecords), History.MaxCorrelationCostMs);
+
+	auto AppendHitch = [&Text](const TCHAR* Label, const FPWGHitchCorrelationRecord& Record)
+	{
+		const FPWGFrameSample& Frame = Record.Hitch.Frame;
+		Text += FString::Printf(TEXT("%s - frame %llu | %.3f ms\n"), Label,
+			static_cast<unsigned long long>(Frame.FrameNumber), Frame.DurationMs);
+		if (!Record.bProfilerAvailable)
+		{
+			Text += TEXT("Timing profiler unavailable or recording changed; attribution not available.\n\n");
+			return;
+		}
+		if (!Record.bRecordingCoversFrame)
+		{
+			Text += TEXT("Warning: terrain recording does not cover the whole frame.\n");
+		}
+		if (Record.bHistoryMayBeIncomplete)
+		{
+			Text += TEXT("Warning: relevant operation history may have been overwritten.\n");
+		}
+		const double Coverage = Frame.DurationMs > 0.0 ? 100.0 * Record.AttributedGameThreadMs / Frame.DurationMs : 0.0;
+		Text += FString::Printf(TEXT("Measured game-thread coverage: %.3f ms (%.2f%%)\n"), Record.AttributedGameThreadMs, Coverage);
+		Text += FString::Printf(TEXT("Unattributed: %.3f ms\n"), Record.UnattributedMs);
+		Text += FString::Printf(TEXT("Inclusive sum: %.3f ms | Samples: %d\n"), Record.InclusiveGameThreadMs, Record.GameThreadSampleCount);
+		Text += FString::Printf(TEXT("Observed worker overlap: %.3f ms | Samples: %d\n"), Record.ObservedWorkerOverlapMs, Record.ObservedWorkerSampleCount);
+		Text += FString::Printf(TEXT("Capture cost: %.3f ms\n\n"), Record.CorrelationCostMs);
+		if (!Record.Operations.IsEmpty())
+		{
+			Text += TEXT("Operation breakdown (sorted by exclusive coverage):\n");
+			for (const FPWGHitchOperationStatistics& Entry : Record.Operations)
+			{
+				Text += FString::Printf(TEXT("  %s | Exclusive: %.3f ms | Inclusive: %.3f ms | Count: %d\n"),
+					GetTerrainProfilingOperationName(Entry.Operation), Entry.ExclusiveMs, Entry.InclusiveMs, Entry.SampleCount);
+			}
+			Text += TEXT("\nLargest individual overlaps (inclusive):\n");
+			for (const FPWGHitchOperationOverlap& Overlap : Record.LargestOverlaps)
+			{
+				const FTerrainProfilingSample& Sample = Overlap.Sample;
+				Text += FString::Printf(TEXT("  %s | %.3f ms"), GetTerrainProfilingOperationName(Sample.Operation), Overlap.OverlapMs);
+				if (Sample.bHasChunkCoordinate)
+				{
+					Text += FString::Printf(TEXT(" | Chunk [%d, %d]"), Sample.ChunkCoordinate.X, Sample.ChunkCoordinate.Y);
+				}
+				if (Sample.LOD != INDEX_NONE) Text += FString::Printf(TEXT(" | LOD %d"), Sample.LOD);
+				if (Sample.RequestID != 0) Text += FString::Printf(TEXT(" | Request %llu"), static_cast<unsigned long long>(Sample.RequestID));
+				Text += TEXT("\n");
+			}
+		}
+		Text += TEXT("\n");
+	};
+
+	AppendHitch(TEXT("Worst hitch"), History.Worst);
+	if (History.Latest.Hitch.Frame.Sequence != History.Worst.Hitch.Frame.Sequence)
+	{
+		AppendHitch(TEXT("Latest hitch"), History.Latest);
+	}
+	Text += TEXT("Coverage is measured elapsed time, not CPU utilization or proof of causation.\n");
+	Text += TEXT("Worker overlap is a partial observation at capture and is not included in frame coverage.\n");
+	Text += TEXT("Unattributed includes uninstrumented work and any missing samples.\n");
 	return Text;
 }
 

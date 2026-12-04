@@ -9,6 +9,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/PlatformTLS.h"
 
 void FPWGMonitorSession::Initialize()
 {
@@ -20,6 +21,7 @@ void FPWGMonitorSession::Initialize()
 	bInitialized = true;
 
 	FrameProfiler.Initialize();
+	HitchRecordedHandle = FrameProfiler.OnHitchRecorded.AddRaw(this, &FPWGMonitorSession::HandleHitchRecorded);
 	PreBeginPIEHandle = FEditorDelegates::PreBeginPIE.AddRaw(this, &FPWGMonitorSession::HandlePreBeginPIE);
 	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddRaw(this, &FPWGMonitorSession::HandleWorldCleanup);
 
@@ -67,6 +69,8 @@ void FPWGMonitorSession::Shutdown()
 	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
 	StopSession(EPWGMonitorRecordingEndReason::ModuleShutdown);
 
+	FrameProfiler.OnHitchRecorded.Remove(HitchRecordedHandle);
+	HitchRecordedHandle.Reset();
 	FrameProfiler.Shutdown();
 
 	OnSessionUpdated.Clear();
@@ -159,6 +163,8 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 		Manager->StartProfiling();
 	}
 	RecordingProfiler = Manager->GetTerrainProfiler();
+	CorrelationRecordingToken = RecordingProfiler.IsValid() ? RecordingProfiler->GetRecordingToken() : 0;
+	HitchCorrelation.Reset();
 	RecordingRequestTracker = Manager->GetTerrainRequestTracker();
 	SessionState = EPWGMonitorSessionState::Running;
 	bPendingAutomaticPIE = false;
@@ -216,6 +222,9 @@ void FPWGMonitorSession::StopSession(EPWGMonitorRecordingEndReason Reason)
 	CompletedRecording.ProfilingSnapshot = MoveTemp(ProfilingSnapshot);
 	CompletedRecording.MemorySnapshot = MoveTemp(MemorySnapshot);
 	CompletedRecording.FrameSnapshot = FrameSnapshot;
+	CompletedRecording.HitchCorrelation = MoveTemp(HitchCorrelation);
+	HitchCorrelation.Reset();
+	CorrelationRecordingToken = 0;
 	CompletedRecording.PeakMeasuredMemoryBytes = PeakMeasuredMemoryBytes;
 	CompletedRecording.PeakEstimatedTextureBytes = PeakEstimatedTextureBytes;
 	CompletedRecording.bHasTerrainSnapshot = bHasValidSnapshot;
@@ -742,4 +751,63 @@ bool FPWGMonitorSession::HasValidRequestSnapshot() const
 const FTerrainRequestSnapshot& FPWGMonitorSession::GetRequestSnapshot() const
 {
 	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.RequestSnapshot : RequestSnapshot;
+}
+
+const FPWGHitchCorrelationHistory& FPWGMonitorSession::GetHitchCorrelation() const
+{
+	return !IsSessionActive() && CompletedRecording.IsValid() ? CompletedRecording.HitchCorrelation : HitchCorrelation;
+}
+
+void FPWGMonitorSession::HandleHitchRecorded(const FPWGHitchSample& Hitch)
+{
+	check(IsInGameThread());
+	if (!IsSessionActive())
+	{
+		return;
+	}
+
+	const double CorrelationStart = FPlatformTime::Seconds();
+	const uint32 GameThreadID = FPlatformTLS::GetCurrentThreadId();
+	const bool bProfilerAvailable = RecordingProfiler.IsValid() && CorrelationRecordingToken != 0
+		&& RecordingProfiler->GetRecordingToken() == CorrelationRecordingToken;
+	bool bRecordingCoversFrame = false;
+	bool bHistoryMayBeIncomplete = false;
+	TArray<FTerrainProfilingSample> Samples;
+
+	if (bProfilerAvailable)
+	{
+		FTerrainProfilingSnapshot TimingSnapshot;
+		RecordingProfiler->BuildSnapshot(TimingSnapshot);
+		RecordingProfiler->CopyRecentSamples(Samples);
+		bRecordingCoversFrame = TimingSnapshot.StartTimeSeconds <= Hitch.Frame.StartTimeSeconds;
+
+		if (Samples.IsEmpty())
+		{
+			bHistoryMayBeIncomplete = TimingSnapshot.TotalSamples > 0 || RecordingProfiler->GetHistoryCapacity() == 0;
+		}
+		else if (Samples[0].Sequence > 1 || TimingSnapshot.OverwrittenSamples > 0)
+		{
+			// Publication order is not timestamp order across threads. A retained,
+			// completed synchronous game-thread scope from before this frame is
+			// evidence that later game-thread publications have not been overwritten.
+			bHistoryMayBeIncomplete = true;
+			for (const FTerrainProfilingSample& Sample : Samples)
+			{
+				if (Sample.ThreadID != GameThreadID || !FPWGHitchCorrelator::IsGameThreadWork(Sample.Operation))
+				{
+					continue;
+				}
+				if (FMath::IsFinite(Sample.StartTimeSeconds) && FMath::IsFinite(Sample.DurationMs) && Sample.DurationMs >= 0.0
+					&& Sample.StartTimeSeconds + Sample.DurationMs / 1000.0 <= Hitch.Frame.StartTimeSeconds)
+				{
+					bHistoryMayBeIncomplete = false;
+					break;
+				}
+			}
+		}
+	}
+
+	FPWGHitchCorrelationRecord Record = FPWGHitchCorrelator::Build(Hitch, Samples, GameThreadID, bProfilerAvailable, bRecordingCoversFrame, bHistoryMayBeIncomplete);
+	Record.CorrelationCostMs = (FPlatformTime::Seconds() - CorrelationStart) * 1000.0;
+	HitchCorrelation.Add(MoveTemp(Record));
 }

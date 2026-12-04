@@ -291,7 +291,10 @@ void FPWGFrameProfiler::RecordHitch(const FPWGFrameSample& Sample)
 		HitchHistory,
 		HitchHistoryCapacity,
 		HitchHistoryWriteIndex,
-		MoveTemp(Hitch));
+		Hitch);
+
+	// Immediately correlate before later frames can overwrite terrain history.
+	OnHitchRecorded.Broadcast(Hitch);
 }
 
 bool FPWGFrameProfiler::IsRecording() const
