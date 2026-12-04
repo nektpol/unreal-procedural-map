@@ -469,8 +469,10 @@ void ATerrainChunk::RequestNoiseMap()
 						{
 							TargetChunk.OnNoiseMapReceived(MoveTemp(NoiseMapData));
 						},
-						MoveTemp(Completion), ProfilingContext);
-				});
+						MoveTemp(Completion),
+						ProfilingContext);
+				},
+				ProfilingContext);
 		});
 }
 
@@ -517,6 +519,7 @@ void ATerrainChunk::RequestMeshData()
 			const TWeakObjectPtr<ATerrainChunk> WeakThis(&Chunk);
 
 			Chunk.RequestedLOD = Chunk.DesiredLOD;
+
 			ProfilingContext.LOD = Chunk.RequestedLOD;
 
 			FTerrainGenerationTask::RequestMeshData(
@@ -535,9 +538,13 @@ void ATerrainChunk::RequestMeshData()
 						{
 							TargetChunk.OnMeshDataReceived(MoveTemp(GeneratedMeshData));
 						},
-						MoveTemp(Completion), ProfilingContext);
-				});
-		}, RequestedLOD);
+						MoveTemp(Completion),
+						ProfilingContext);
+				},
+				ProfilingContext,
+				false);
+		},
+		RequestedLOD);
 
 	if (!bQueued)
 	{
@@ -621,6 +628,8 @@ void ATerrainChunk::RequestCollisionData()
 
 			const TWeakObjectPtr<ATerrainChunk> WeakThis(&Chunk);
 
+			ProfilingContext.LOD = Chunk.GenerationParameters.CollisionLOD;
+
 			FTerrainGenerationTask::RequestMeshData(
 				Chunk.NoiseMap,
 				Chunk.GenerationParameters.GetScaledCellSize(),
@@ -637,9 +646,13 @@ void ATerrainChunk::RequestCollisionData()
 						{
 							TargetChunk.OnCollisionDataReceived(MoveTemp(GeneratedMeshData));
 						},
-						MoveTemp(Completion), ProfilingContext);
-				});
-		}, GenerationParameters.CollisionLOD);
+						MoveTemp(Completion),
+						ProfilingContext);
+				},
+				ProfilingContext,
+				true);
+		},
+		GenerationParameters.CollisionLOD);
 }
 
 void ATerrainChunk::OnCollisionDataReceived(FTerrainMeshData MeshData)
