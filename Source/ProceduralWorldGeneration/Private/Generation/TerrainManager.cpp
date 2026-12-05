@@ -247,6 +247,7 @@ void ATerrainManager::ClearTerrainChunks()
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkDestruction);
 		PWG_PROFILE_CHUNK_SCOPE(TerrainProfiler, ChunkDestruction, Chunk->GetChunkCoordinate(), Chunk->GetCurrentLOD(), 0);
 
+		Chunk->ApplyEditorTransactionPolicy();
 		Chunk->Destroy();
 	}
 
@@ -635,6 +636,7 @@ ATerrainChunk* ATerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 		Chunk->SetGenerationScheduler(GenerationScheduler);
 		Chunk->SetChunkCoordinate(ChunkCoord);
 		Chunk->SetChunkParameters(ChunkParams);
+		Chunk->ApplyEditorTransactionPolicy();
 	}
 	else
 	{

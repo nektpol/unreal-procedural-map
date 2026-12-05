@@ -15,6 +15,8 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Profiling/TerrainProfilingScope.h"
 #include "Engine/Texture2D.h"
+#include "Components/ActorComponent.h"
+#include "Engine/World.h"
 
 
 ATerrainChunk::ATerrainChunk()
@@ -1266,4 +1268,29 @@ FTerrainProfilerPtr ATerrainChunk::GetTerrainProfiler() const
 	return Scheduler.IsValid()
 		? Scheduler->GetProfiler()
 		: FTerrainProfilerPtr();
+}
+
+void ATerrainChunk::ApplyEditorTransactionPolicy()
+{
+#if WITH_EDITOR
+	const UWorld* World = GetWorld();
+
+	if (!World || World->WorldType != EWorldType::Editor)
+	{
+		return;
+	}
+
+	ClearFlags(RF_Transactional);
+
+	TInlineComponentArray<UActorComponent*> Components;
+	GetComponents(Components);
+
+	for (UActorComponent* Component : Components)
+	{
+		if (IsValid(Component))
+		{
+			Component->ClearFlags(RF_Transactional);
+		}
+	}
+#endif
 }

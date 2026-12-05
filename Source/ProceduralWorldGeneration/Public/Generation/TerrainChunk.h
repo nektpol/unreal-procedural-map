@@ -77,6 +77,8 @@ public:
 	
 	FTerrainProfilerPtr GetTerrainProfiler() const;
 	
+	void ApplyEditorTransactionPolicy();
+	
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	
