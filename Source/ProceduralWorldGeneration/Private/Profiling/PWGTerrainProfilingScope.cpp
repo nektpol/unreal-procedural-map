@@ -5,12 +5,12 @@
 #include "HAL/PlatformTime.h"
 #include "HAL/PlatformTLS.h"
 
-FTerrainProfilingScope::FTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation)
+FPWGTerrainProfilingScope::FPWGTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation)
 {
 	Initialize(InProfiler, InOperation);
 }
 
-FTerrainProfilingScope::FTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation, const FIntPoint& InChunkCoordinate, int32 InLOD, uint64 InRequestID)
+FPWGTerrainProfilingScope::FPWGTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation, const FIntPoint& InChunkCoordinate, int32 InLOD, uint64 InRequestID)
 {
 	Initialize(InProfiler, InOperation);
 
@@ -28,7 +28,7 @@ FTerrainProfilingScope::FTerrainProfilingScope(const FTerrainProfilerPtr& InProf
 	Sample.bHasChunkCoordinate = true;
 }
 
-void FTerrainProfilingScope::Initialize(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation)
+void FPWGTerrainProfilingScope::Initialize(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation)
 {
 	if (!InProfiler.IsValid())
 	{
@@ -51,7 +51,7 @@ void FTerrainProfilingScope::Initialize(const FTerrainProfilerPtr& InProfiler, E
 	Sample.StartTimeSeconds = FPlatformTime::Seconds();
 }
 
-FTerrainProfilingScope::~FTerrainProfilingScope()
+FPWGTerrainProfilingScope::~FPWGTerrainProfilingScope()
 {
 	if (RecordingToken == 0 || !Profiler.IsValid())
 	{

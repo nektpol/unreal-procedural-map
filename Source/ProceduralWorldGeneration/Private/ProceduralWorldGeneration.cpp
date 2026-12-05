@@ -7,12 +7,12 @@
 
 void FProceduralWorldGenerationModule::StartupModule()
 {
-	FTerrainDebugCommands::Register();
+	FPWGTerrainDebugCommands::Register();
 }
 
 void FProceduralWorldGenerationModule::ShutdownModule()
 {
-	FTerrainDebugCommands::Unregister();
+	FPWGTerrainDebugCommands::Unregister();
 }
 
 #undef LOCTEXT_NAMESPACE

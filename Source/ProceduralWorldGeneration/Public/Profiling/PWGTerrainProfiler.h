@@ -9,13 +9,13 @@
 
 #include <atomic>
 
-class PROCEDURALWORLDGENERATION_API FTerrainProfiler
+class PROCEDURALWORLDGENERATION_API FPWGTerrainProfiler
 {
 public:
-	explicit FTerrainProfiler(int32 InHistoryCapacity = 16384);
+	explicit FPWGTerrainProfiler(int32 InHistoryCapacity = 16384);
 
-	FTerrainProfiler(const FTerrainProfiler&) = delete;
-	FTerrainProfiler& operator=(const FTerrainProfiler&) = delete;
+	FPWGTerrainProfiler(const FPWGTerrainProfiler&) = delete;
+	FPWGTerrainProfiler& operator=(const FPWGTerrainProfiler&) = delete;
 
 	void StartRecording();
 
@@ -61,6 +61,6 @@ private:
 	void ResetData_NoLock();
 };
 
-using FTerrainProfilerPtr = TSharedPtr<FTerrainProfiler, ESPMode::ThreadSafe>;
+using FTerrainProfilerPtr = TSharedPtr<FPWGTerrainProfiler, ESPMode::ThreadSafe>;
 
-using FTerrainProfilerWeakPtr = TWeakPtr<FTerrainProfiler, ESPMode::ThreadSafe>;
+using FTerrainProfilerWeakPtr = TWeakPtr<FPWGTerrainProfiler, ESPMode::ThreadSafe>;

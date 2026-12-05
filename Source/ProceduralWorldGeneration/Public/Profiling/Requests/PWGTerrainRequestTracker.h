@@ -7,20 +7,20 @@
 #include "Templates/SharedPointer.h"
 #include "Profiling/Requests/PWGTerrainRequestTypes.h"
 
-class FTerrainRequestTracker;
-class FTerrainRequestTicket;
+class FPWGTerrainRequestTracker;
+class FPWGTerrainRequestTicket;
 
-using FTerrainRequestTrackerPtr = TSharedPtr<FTerrainRequestTracker, ESPMode::ThreadSafe>;
-using FTerrainRequestTicketPtr = TSharedPtr<FTerrainRequestTicket, ESPMode::ThreadSafe>;
+using FTerrainRequestTrackerPtr = TSharedPtr<FPWGTerrainRequestTracker, ESPMode::ThreadSafe>;
+using FTerrainRequestTicketPtr = TSharedPtr<FPWGTerrainRequestTicket, ESPMode::ThreadSafe>;
 
-class PROCEDURALWORLDGENERATION_API FTerrainRequestTicket
+class PROCEDURALWORLDGENERATION_API FPWGTerrainRequestTicket
 {
 public:
-	FTerrainRequestTicket(const FTerrainRequestTrackerPtr& InTracker, const FTerrainRequestRecord& InRecord);
-	~FTerrainRequestTicket();
+	FPWGTerrainRequestTicket(const FTerrainRequestTrackerPtr& InTracker, const FTerrainRequestRecord& InRecord);
+	~FPWGTerrainRequestTicket();
 
-	FTerrainRequestTicket(const FTerrainRequestTicket&) = delete;
-	FTerrainRequestTicket& operator=(const FTerrainRequestTicket&) = delete;
+	FPWGTerrainRequestTicket(const FPWGTerrainRequestTicket&) = delete;
+	FPWGTerrainRequestTicket& operator=(const FPWGTerrainRequestTicket&) = delete;
 
 	void MarkDispatched(int32 LOD);
 	void MarkWorkerCompleted(double StartTimeSeconds, double EndTimeSeconds);
@@ -32,17 +32,17 @@ private:
 	FTerrainRequestRecord Record;
 };
 
-class PROCEDURALWORLDGENERATION_API FTerrainRequestTracker : public TSharedFromThis<FTerrainRequestTracker, ESPMode::ThreadSafe>
+class PROCEDURALWORLDGENERATION_API FPWGTerrainRequestTracker : public TSharedFromThis<FPWGTerrainRequestTracker, ESPMode::ThreadSafe>
 {
 public:
-	explicit FTerrainRequestTracker(int32 InHistoryCapacity = 16384);
+	explicit FPWGTerrainRequestTracker(int32 InHistoryCapacity = 16384);
 
 	FTerrainRequestTicketPtr RegisterRequest(ETerrainGenerationTaskType Type, uint64 RequestID, const FIntPoint& ChunkCoordinate, int32 LOD);
 	void BuildSnapshot(FTerrainRequestSnapshot& OutSnapshot, TArray<FTerrainRequestRecord>* OutRecentRecords = nullptr) const;
 	uint64 GetAllocatedBytes() const;
 
 private:
-	friend class FTerrainRequestTicket;
+	friend class FPWGTerrainRequestTicket;
 
 	mutable FCriticalSection DataLock;
 	FTerrainRequestSnapshot Snapshot;

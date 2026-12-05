@@ -6,7 +6,7 @@
 #include "Async/Async.h"
 #include "HAL/PlatformTime.h"
 
-void FTerrainGenerationTask::RequestNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FNoiseMap)> Callback, FTerrainProfilingContext ProfilingContext)
+void FPWGTerrainGenerationTask::RequestNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FNoiseMap)> Callback, FTerrainProfilingContext ProfilingContext)
 {
 	RequestTrackedNoiseMap(
 		Width,
@@ -22,7 +22,7 @@ void FTerrainGenerationTask::RequestNoiseMap(int32 Width, int32 Height, const FN
 		MoveTemp(ProfilingContext));
 }
 
-void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainMeshData)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
+void FPWGTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainMeshData)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
 {
 	RequestTrackedMeshData(
 		NoiseMap,
@@ -41,7 +41,7 @@ void FTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float Ce
 		bCollisionMesh);
 }
 
-void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FTerrainTrackedNoiseMapPtr)> Callback, FTerrainProfilingContext ProfilingContext)
+void FPWGTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FTerrainTrackedNoiseMapPtr)> Callback, FTerrainProfilingContext ProfilingContext)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseDispatch);
 	const double DispatchTime = ProfilingContext.IsValid()
@@ -79,7 +79,7 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 			ProfilingContext.MarkRequestWorkerCompleted(GenerationStartTime, GenerationEndTime);
 
 			FTerrainTrackedNoiseMapPtr Payload =
-				MakeShared<TTerrainTrackedPayload<FNoiseMap>, ESPMode::ThreadSafe>(
+				MakeShared<TPWGTerrainTrackedPayload<FNoiseMap>, ESPMode::ThreadSafe>(
 					ProfilingContext.MemoryTracker,
 					ETerrainAsyncMemoryCategory::NoiseResult,
 					MoveTemp(NoiseMap));
@@ -114,7 +114,7 @@ void FTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, c
 		});
 }
 
-void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
+void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionDispatch);
 	ProfilingContext.LOD = LevelOfDetail;
@@ -144,7 +144,7 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 		: 0.0;
 
 	FTerrainTrackedNoiseMapPtr InputPayload =
-		MakeShared<TTerrainTrackedPayload<FNoiseMap>, ESPMode::ThreadSafe>(
+		MakeShared<TPWGTerrainTrackedPayload<FNoiseMap>, ESPMode::ThreadSafe>(
 			ProfilingContext.MemoryTracker,
 			InputMemoryCategory,
 			NoiseMap);
@@ -185,7 +185,7 @@ void FTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, f
 			ProfilingContext.MarkRequestWorkerCompleted(GenerationStartTime, GenerationEndTime);
 
 			FTerrainTrackedMeshDataPtr ResultPayload =
-				MakeShared<TTerrainTrackedPayload<FTerrainMeshData>, ESPMode::ThreadSafe>(
+				MakeShared<TPWGTerrainTrackedPayload<FTerrainMeshData>, ESPMode::ThreadSafe>(
 					ProfilingContext.MemoryTracker,
 					ResultMemoryCategory,
 					MoveTemp(MeshData));

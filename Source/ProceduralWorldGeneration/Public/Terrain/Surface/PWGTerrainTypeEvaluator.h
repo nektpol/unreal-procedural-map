@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "Terrain/Surface/PWGTerrainType.h"
 
-class PROCEDURALWORLDGENERATION_API FTerrainTypeEvaluator
+class PROCEDURALWORLDGENERATION_API FPWGTerrainTypeEvaluator
 {
 public:
 	static void SortTerrainTypes(TArray<FTerrainType>& TerrainTypes);

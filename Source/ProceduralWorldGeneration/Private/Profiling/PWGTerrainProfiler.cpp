@@ -5,7 +5,7 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/ScopeLock.h"
 
-FTerrainProfiler::FTerrainProfiler(int32 InHistoryCapacity)
+FPWGTerrainProfiler::FPWGTerrainProfiler(int32 InHistoryCapacity)
 	: HistoryCapacity(FMath::Clamp(InHistoryCapacity, 0, 1000000))
 {
 	OperationStatistics.SetNum(
@@ -14,7 +14,7 @@ FTerrainProfiler::FTerrainProfiler(int32 InHistoryCapacity)
 	SampleHistory.Reserve(HistoryCapacity);
 }
 
-void FTerrainProfiler::StartRecording()
+void FPWGTerrainProfiler::StartRecording()
 {
 	FScopeLock Lock(&DataLock);
 
@@ -32,7 +32,7 @@ void FTerrainProfiler::StartRecording()
 	RecordingState.store(CurrentState + 1ull, std::memory_order_release);
 }
 
-void FTerrainProfiler::StopRecording()
+void FPWGTerrainProfiler::StopRecording()
 {
 	FScopeLock Lock(&DataLock);
 
@@ -48,7 +48,7 @@ void FTerrainProfiler::StopRecording()
 	RecordingState.store(CurrentState + 1ull, std::memory_order_release);
 }
 
-void FTerrainProfiler::Reset()
+void FPWGTerrainProfiler::Reset()
 {
 	FScopeLock Lock(&DataLock);
 
@@ -66,7 +66,7 @@ void FTerrainProfiler::Reset()
 	RecordingState.store(CurrentState + 2ull, std::memory_order_release);
 }
 
-void FTerrainProfiler::ResetData_NoLock()
+void FPWGTerrainProfiler::ResetData_NoLock()
 {
 	for (FTerrainProfilingStatistics& Statistics : OperationStatistics)
 	{
@@ -84,12 +84,12 @@ void FTerrainProfiler::ResetData_NoLock()
 	RecordingEndTime = 0.0;
 }
 
-bool FTerrainProfiler::IsEnabled() const
+bool FPWGTerrainProfiler::IsEnabled() const
 {
 	return (RecordingState.load(std::memory_order_acquire) & 1ull) != 0;
 }
 
-uint64 FTerrainProfiler::GetRecordingToken() const
+uint64 FPWGTerrainProfiler::GetRecordingToken() const
 {
 	const uint64 State = RecordingState.load(std::memory_order_acquire);
 
@@ -98,12 +98,12 @@ uint64 FTerrainProfiler::GetRecordingToken() const
 		: 0ull;
 }
 
-int32 FTerrainProfiler::GetHistoryCapacity() const
+int32 FPWGTerrainProfiler::GetHistoryCapacity() const
 {
 	return HistoryCapacity;
 }
 
-uint64 FTerrainProfiler::GetAllocatedBytes() const
+uint64 FPWGTerrainProfiler::GetAllocatedBytes() const
 {
 	FScopeLock Lock(&DataLock);
 
@@ -111,7 +111,7 @@ uint64 FTerrainProfiler::GetAllocatedBytes() const
 		+ static_cast<uint64>(SampleHistory.GetAllocatedSize());
 }
 
-void FTerrainProfiler::RecordSample(uint64 RecordingToken, FTerrainProfilingSample Sample)
+void FPWGTerrainProfiler::RecordSample(uint64 RecordingToken, FTerrainProfilingSample Sample)
 {
 	if (RecordingToken == 0 || GetRecordingToken() != RecordingToken)
 	{
@@ -170,7 +170,7 @@ void FTerrainProfiler::RecordSample(uint64 RecordingToken, FTerrainProfilingSamp
 	HistoryWriteIndex = (HistoryWriteIndex + 1) % HistoryCapacity;
 }
 
-void FTerrainProfiler::BuildSnapshot(FTerrainProfilingSnapshot& OutSnapshot) const
+void FPWGTerrainProfiler::BuildSnapshot(FTerrainProfilingSnapshot& OutSnapshot) const
 {
 	FScopeLock Lock(&DataLock);
 
@@ -201,7 +201,7 @@ void FTerrainProfiler::BuildSnapshot(FTerrainProfilingSnapshot& OutSnapshot) con
 	OutSnapshot.OperationStatistics = OperationStatistics;
 }
 
-void FTerrainProfiler::CopyRecentSamples(TArray<FTerrainProfilingSample>& OutSamples, int32 MaxSamples) const
+void FPWGTerrainProfiler::CopyRecentSamples(TArray<FTerrainProfilingSample>& OutSamples, int32 MaxSamples) const
 {
 	FScopeLock Lock(&DataLock);
 

@@ -49,20 +49,20 @@ namespace
 	}
 }
 
-void FTerrainGenerationScheduler::SetProfiler(const FTerrainProfilerPtr& InProfiler)
+void FPWGTerrainGenerationScheduler::SetProfiler(const FTerrainProfilerPtr& InProfiler)
 {
 	check(IsInGameThread());
 
 	Profiler = InProfiler;
 }
 
-void FTerrainGenerationScheduler::SetRequestTracker(const FTerrainRequestTrackerPtr& InTracker)
+void FPWGTerrainGenerationScheduler::SetRequestTracker(const FTerrainRequestTrackerPtr& InTracker)
 {
 	check(IsInGameThread());
 	RequestTracker = InTracker;
 }
 
-void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask, int32 LOD)
+void FPWGTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FStartTask StartTask, int32 LOD)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerEnqueue);
 	check(IsInGameThread());
@@ -107,7 +107,7 @@ void FTerrainGenerationScheduler::Enqueue(ETerrainGenerationTaskType Type, const
 	Queues[Index].Add(MoveTemp(Task));
 }
 
-void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
+void FPWGTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskType Type, const FIntPoint& ChunkCoord, TFunction<bool()> IsRequestValid, FApplyResult ApplyResult, FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerResultArrival);
 	check(IsInGameThread());
@@ -154,7 +154,7 @@ void FTerrainGenerationScheduler::EnqueueCompletedResult(ETerrainGenerationTaskT
 	CompletedResults.Add(MoveTemp(Task));
 }
 
-void FTerrainGenerationScheduler::SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit)
+void FPWGTerrainGenerationScheduler::SetConcurrencyLimits(int32 NoiseLimit, int32 MeshLimit, int32 CollisionLimit)
 {
 	check(IsInGameThread());
 
@@ -163,7 +163,7 @@ void FTerrainGenerationScheduler::SetConcurrencyLimits(int32 NoiseLimit, int32 M
 	MaxConcurrentTasks[static_cast<int32>(ETerrainGenerationTaskType::Collision)] = FMath::Max(1, CollisionLimit);
 }
 
-void FTerrainGenerationScheduler::SetSubmissionBudget(int32 MaxSubmissions, double TimeBudgetMs, bool bEnabled)
+void FPWGTerrainGenerationScheduler::SetSubmissionBudget(int32 MaxSubmissions, double TimeBudgetMs, bool bEnabled)
 {
 	check(IsInGameThread());
 
@@ -173,7 +173,7 @@ void FTerrainGenerationScheduler::SetSubmissionBudget(int32 MaxSubmissions, doub
 	bSubmissionBudgetEnabled = bEnabled;
 }
 
-int32 FTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTaskType Type, const TArray<FQueuedTask>& Queue) const
+int32 FPWGTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTaskType Type, const TArray<FQueuedTask>& Queue) const
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerTaskSelection);
 	PWG_PROFILE_SCOPE(Profiler, SchedulerTaskSelection);
@@ -210,7 +210,7 @@ int32 FTerrainGenerationScheduler::FindHighestPriorityTask(ETerrainGenerationTas
 	return BestIndex;
 }
 
-void FTerrainGenerationScheduler::Pump()
+void FPWGTerrainGenerationScheduler::Pump()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerPump);
 	PWG_PROFILE_SCOPE(Profiler, SchedulerPump);
@@ -229,7 +229,7 @@ void FTerrainGenerationScheduler::Pump()
 	ProcessQueue(ETerrainGenerationTaskType::Mesh);
 }
 
-void FTerrainGenerationScheduler::ProcessCompletedResults()
+void FPWGTerrainGenerationScheduler::ProcessCompletedResults()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_CompletedResultsProcessing);
 	PWG_PROFILE_SCOPE(Profiler, CompletedResultsProcessing);
@@ -309,7 +309,7 @@ void FTerrainGenerationScheduler::ProcessCompletedResults()
 	}
 }
 
-void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
+void FPWGTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerProcessQueue);
 	const int32 Index = static_cast<int32>(Type);
@@ -341,7 +341,7 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 
 		++ActiveTasks[Index];
 
-		const TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> WeakThis = AsShared();
+		const TWeakPtr<FPWGTerrainGenerationScheduler, ESPMode::ThreadSafe> WeakThis = AsShared();
 
 		if (Task.ProfilingContext.IsValid())
 		{
@@ -365,7 +365,7 @@ void FTerrainGenerationScheduler::ProcessQueue(ETerrainGenerationTaskType Type)
 	}
 }
 
-void FTerrainGenerationScheduler::OnTaskCompleted(ETerrainGenerationTaskType Type)
+void FPWGTerrainGenerationScheduler::OnTaskCompleted(ETerrainGenerationTaskType Type)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerCompletion);
 	check(IsInGameThread());
@@ -381,7 +381,7 @@ void FTerrainGenerationScheduler::OnTaskCompleted(ETerrainGenerationTaskType Typ
 	
 }
 
-void FTerrainGenerationScheduler::ClearPendingTasks()
+void FPWGTerrainGenerationScheduler::ClearPendingTasks()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerClearPending);
 	check(IsInGameThread());
@@ -411,29 +411,29 @@ void FTerrainGenerationScheduler::ClearPendingTasks()
 	}
 }
 
-int32 FTerrainGenerationScheduler::GetPendingTaskCount(ETerrainGenerationTaskType Type) const
+int32 FPWGTerrainGenerationScheduler::GetPendingTaskCount(ETerrainGenerationTaskType Type) const
 {
 	return Queues[static_cast<int32>(Type)].Num();
 }
 
-int32 FTerrainGenerationScheduler::GetActiveTaskCount(ETerrainGenerationTaskType Type) const
+int32 FPWGTerrainGenerationScheduler::GetActiveTaskCount(ETerrainGenerationTaskType Type) const
 {
 	return ActiveTasks[static_cast<int32>(Type)];
 }
 
-int32 FTerrainGenerationScheduler::GetCompletedResultCount() const
+int32 FPWGTerrainGenerationScheduler::GetCompletedResultCount() const
 {
 	return CompletedResults.Num();
 }
 
-FTerrainProfilerPtr FTerrainGenerationScheduler::GetProfiler() const
+FTerrainProfilerPtr FPWGTerrainGenerationScheduler::GetProfiler() const
 {
 	check(IsInGameThread());
 
 	return Profiler;
 }
 
-uint64 FTerrainGenerationScheduler::GetContainerAllocatedBytes() const
+uint64 FPWGTerrainGenerationScheduler::GetContainerAllocatedBytes() const
 {
 	check(IsInGameThread());
 
@@ -449,14 +449,14 @@ uint64 FTerrainGenerationScheduler::GetContainerAllocatedBytes() const
 	return AllocatedBytes;
 }
 
-void FTerrainGenerationScheduler::SetPriorityProvider(FPriorityProvider InPriorityProvider)
+void FPWGTerrainGenerationScheduler::SetPriorityProvider(FPriorityProvider InPriorityProvider)
 {
 	check(IsInGameThread());
 
 	PriorityProvider = MoveTemp(InPriorityProvider);
 }
 
-int32 FTerrainGenerationScheduler::FindHighestPriorityCompletedResult() const
+int32 FPWGTerrainGenerationScheduler::FindHighestPriorityCompletedResult() const
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerTaskSelection);
 	PWG_PROFILE_SCOPE(Profiler, SchedulerTaskSelection);
@@ -493,7 +493,7 @@ int32 FTerrainGenerationScheduler::FindHighestPriorityCompletedResult() const
 	return BestIndex;
 }
 
-void FTerrainGenerationScheduler::DiscardInvalidCompletedResults()
+void FPWGTerrainGenerationScheduler::DiscardInvalidCompletedResults()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_SchedulerDiscardCompleted);
 	check(IsInGameThread());
@@ -525,7 +525,7 @@ void FTerrainGenerationScheduler::DiscardInvalidCompletedResults()
 	}
 }
 
-void FTerrainGenerationScheduler::ApplyProfiledResult(ETerrainGenerationTaskType Type, const FTerrainProfilingContext& ProfilingContext, FApplyResult& ApplyResult)
+void FPWGTerrainGenerationScheduler::ApplyProfiledResult(ETerrainGenerationTaskType Type, const FTerrainProfilingContext& ProfilingContext, FApplyResult& ApplyResult)
 {
 	check(IsInGameThread());
 
@@ -570,14 +570,14 @@ void FTerrainGenerationScheduler::ApplyProfiledResult(ETerrainGenerationTaskType
 	ProfilingContext.FinishRequest(Outcome);
 }
 
-FTerrainAsyncMemoryTrackerPtr FTerrainGenerationScheduler::GetMemoryTracker() const
+FTerrainAsyncMemoryTrackerPtr FPWGTerrainGenerationScheduler::GetMemoryTracker() const
 {
 	check(IsInGameThread());
 
 	return MemoryTracker;
 }
 
-void FTerrainGenerationScheduler::BuildAsyncMemorySnapshot(FTerrainAsyncMemorySnapshot& OutSnapshot) const
+void FPWGTerrainGenerationScheduler::BuildAsyncMemorySnapshot(FTerrainAsyncMemorySnapshot& OutSnapshot) const
 {
 	check(IsInGameThread());
 

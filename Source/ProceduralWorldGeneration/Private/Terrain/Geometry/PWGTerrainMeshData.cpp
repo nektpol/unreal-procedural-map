@@ -266,12 +266,12 @@ void FTerrainMeshData::ConnectEdges(const TArray<int32>& OuterEdge, const TArray
 
 float FTerrainMeshData::GetTerrainHeight(const FNoiseMap& NoiseMap, int32 X, int32 Y, float HeightMultiplier) const
 {
-	return FTerrainHeightEvaluator::EvaluateSampleHeight(NoiseMap, X, Y, HeightMultiplier, HeightCurve);
+	return FPWGTerrainHeightEvaluator::EvaluateSampleHeight(NoiseMap, X, Y, HeightMultiplier, HeightCurve);
 }
 
 void FTerrainMeshData::CalculateTangentSpace(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier, FVector& OutNormal, FProcMeshTangent& OutTangent) const
 {
-	OutNormal = FTerrainHeightEvaluator::EvaluateSampleNormal(
+	OutNormal = FPWGTerrainHeightEvaluator::EvaluateSampleNormal(
 		NoiseMap,
 		X,
 		Y,

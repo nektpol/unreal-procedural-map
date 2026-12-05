@@ -12,7 +12,7 @@ using FTerrainTrackedNoiseMapPtr = TTerrainTrackedPayloadPtr<FNoiseMap>;
 
 using FTerrainTrackedMeshDataPtr = TTerrainTrackedPayloadPtr<FTerrainMeshData>;
 
-class PROCEDURALWORLDGENERATION_API FTerrainGenerationTask
+class PROCEDURALWORLDGENERATION_API FPWGTerrainGenerationTask
 {
 public:
 	static void RequestNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FNoiseMap)> Callback, FTerrainProfilingContext ProfilingContext = {});

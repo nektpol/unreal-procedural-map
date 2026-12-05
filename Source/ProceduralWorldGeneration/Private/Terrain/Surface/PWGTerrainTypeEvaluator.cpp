@@ -2,7 +2,7 @@
 
 #include "Terrain/Surface/PWGTerrainTypeEvaluator.h"
 
-void FTerrainTypeEvaluator::SortTerrainTypes(TArray<FTerrainType>& TerrainTypes)
+void FPWGTerrainTypeEvaluator::SortTerrainTypes(TArray<FTerrainType>& TerrainTypes)
 {
 	TerrainTypes.RemoveAll([](const FTerrainType& TerrainType)
 	{
@@ -15,7 +15,7 @@ void FTerrainTypeEvaluator::SortTerrainTypes(TArray<FTerrainType>& TerrainTypes)
 	});
 }
 
-int32 FTerrainTypeEvaluator::FindTerrainTypeIndex(float NoiseValue, const TArray<FTerrainType>& SortedTerrainTypes)
+int32 FPWGTerrainTypeEvaluator::FindTerrainTypeIndex(float NoiseValue, const TArray<FTerrainType>& SortedTerrainTypes)
 {
 	if (SortedTerrainTypes.IsEmpty() || !FMath::IsFinite(NoiseValue))
 	{
@@ -33,7 +33,7 @@ int32 FTerrainTypeEvaluator::FindTerrainTypeIndex(float NoiseValue, const TArray
 	return SortedTerrainTypes.Num() - 1;
 }
 
-bool FTerrainTypeEvaluator::TryEvaluateTerrainType(float NoiseValue, const TArray<FTerrainType>& TerrainTypes, FTerrainType& OutTerrainType)
+bool FPWGTerrainTypeEvaluator::TryEvaluateTerrainType(float NoiseValue, const TArray<FTerrainType>& TerrainTypes, FTerrainType& OutTerrainType)
 {
 	OutTerrainType = FTerrainType();
 

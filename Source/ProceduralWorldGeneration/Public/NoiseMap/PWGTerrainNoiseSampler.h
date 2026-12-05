@@ -5,10 +5,10 @@
 #include "CoreMinimal.h"
 #include "NoiseMap/PWGNoiseMapGenerationParameters.h"
 
-class PROCEDURALWORLDGENERATION_API FTerrainNoiseSampler
+class PROCEDURALWORLDGENERATION_API FPWGTerrainNoiseSampler
 {
 public:
-	explicit FTerrainNoiseSampler(const FNoiseMapGenerationParameters& InParameters);
+	explicit FPWGTerrainNoiseSampler(const FNoiseMapGenerationParameters& InParameters);
 
 	float SampleRaw(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const;
 

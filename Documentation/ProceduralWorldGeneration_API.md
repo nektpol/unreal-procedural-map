@@ -24,7 +24,7 @@ This reference describes the public gameplay-facing API and the supporting nativ
 
 ## 1. Conventions and setup
 
-The primary entry point is `ATerrainManager`. Place a configured manager in the world and obtain a reference to it from the calling system. Examples assume `TerrainManager` is a valid pointer and run on the game thread. Independent examples are illustrative snippets, not complete actor classes.
+The primary entry point is `APWGTerrainManager`. Place a configured manager in the world and obtain a reference to it from the calling system. Examples assume `TerrainManager` is a valid pointer and run on the game thread. Independent examples are illustrative snippets, not complete actor classes.
 
 ```cpp
 #include "Terrain/Actors/PWGTerrainManager.h"
@@ -46,7 +46,7 @@ Add `ProceduralWorldGeneration` to the consuming module's dependencies if the mo
 
 Chunk world size is `(MapChunkSize - 1) * GetScaledCellSize()`. For a 241-sample map with a 100 cm cell size and global scale 1, each chunk is 24,000 cm wide. Chunk (0,0) is centred at world origin. Logical samples include shared boundary vertices; padding supplies neighbouring values for normals.
 
-**Blueprint labels:** Pure = BlueprintPure; Callable = BlueprintCallable; Editor = CallInEditor; Native = C++ only. Unless otherwise stated, functions below are members of `ATerrainManager` and are `const` for queries.
+**Blueprint labels:** Pure = BlueprintPure; Callable = BlueprintCallable; Editor = CallInEditor; Native = C++ only. Unless otherwise stated, functions below are members of `APWGTerrainManager` and are `const` for queries.
 
 ## 2. Terrain lifecycle
 
@@ -63,8 +63,8 @@ Use regeneration when changing generation parameters such as seed, cell size or 
 |---|---|---|---|
 | `FIntPoint GetChunkCoordinate(const FVector& WorldLocation) const` | Pure | Converts a world position to its owning chunk coordinate using the centred grid. | `auto Coord = TerrainManager->GetChunkCoordinate(FVector(25000, 0, 0));` |
 | `FVector GetChunkWorldLocation(const FIntPoint& ChunkCoord) const` | Pure | Returns the world-space centre of a geographical chunk, even if it is unloaded. | `auto Center = TerrainManager->GetChunkWorldLocation(FIntPoint(1, 0));` |
-| `ATerrainChunk* GetChunkAtCoordinate(const FIntPoint& ChunkCoord) const` | Pure | Returns the currently assigned chunk actor or `nullptr`. Does not spawn a chunk. | `auto* Chunk = TerrainManager->GetChunkAtCoordinate(FIntPoint(1, 0));` |
-| `ATerrainChunk* GetChunkAtLocation(const FVector& WorldLocation) const` | Pure | Converts world coordinates and looks up the assigned chunk. Returns `nullptr` if absent. | `auto* Chunk = TerrainManager->GetChunkAtLocation(FVector(25000, 0, 0));` |
+| `APWGTerrainChunk* GetChunkAtCoordinate(const FIntPoint& ChunkCoord) const` | Pure | Returns the currently assigned chunk actor or `nullptr`. Does not spawn a chunk. | `auto* Chunk = TerrainManager->GetChunkAtCoordinate(FIntPoint(1, 0));` |
+| `APWGTerrainChunk* GetChunkAtLocation(const FVector& WorldLocation) const` | Pure | Converts world coordinates and looks up the assigned chunk. Returns `nullptr` if absent. | `auto* Chunk = TerrainManager->GetChunkAtLocation(FVector(25000, 0, 0));` |
 
 Chunk actors are pooled. A valid actor pointer can later represent another geographical coordinate. Store chunk coordinates rather than treating actor pointers as permanent geographical identities. Reacquire the actor before subsequent queries.
 
@@ -344,7 +344,7 @@ NoiseParams.Validate();
 
 `FChunkGenerationParameters` supplies map size, cell size, global scale, height multiplier, height curve, noise settings, draw type, visual LOD, palette, materials and collision settings. `GetScaledCellSize()`, `GetScaledHeightMultiplier()` and `GetChunkWorldSize()` provide derived dimensions. Example: `const double WidthCm = Params.GetChunkWorldSize();`
 
-`FTerrainType` contains a name, normalized upper `HeightThreshold`, and `Color`. `UTerrainPalette::TerrainTypes` supplies the definitions. Classification chooses the smallest threshold greater than or equal to the noise value, falling back to the highest threshold when necessary.
+`FTerrainType` contains a name, normalized upper `HeightThreshold`, and `Color`. `UPWGTerrainPalette::TerrainTypes` supplies the definitions. Classification chooses the smallest threshold greater than or equal to the noise value, falling back to the highest threshold when necessary.
 
 ### Manager configuration
 
@@ -360,7 +360,7 @@ NoiseParams.Validate();
 
 ## 9. Native chunk API
 
-`ATerrainChunk` is primarily a manager-owned implementation object. Its C++ queries are useful when the caller already has a current chunk reference. The manager API is recommended for gameplay. In the following examples `Chunk` is a valid, currently assigned actor and `XY` is an `FVector2D` within its geographical bounds.
+`APWGTerrainChunk` is primarily a manager-owned implementation object. Its C++ queries are useful when the caller already has a current chunk reference. The manager API is recommended for gameplay. In the following examples `Chunk` is a valid, currently assigned actor and `XY` is an `FVector2D` within its geographical bounds.
 
 | Function | Description | Example |
 |---|---|---|
@@ -427,10 +427,10 @@ FNoiseMap Map = FNoiseMap::GenerateNoiseMap(241, 241, NoiseParams, ENoiseNormali
 
 Do not assume `GetValuesRef().Num() == Width * Height` in the padded implementation. Use logical coordinate accessors to avoid indexing mistakes. Hold generated textures through appropriate UObject references if they must survive garbage collection.
 
-### FTerrainNoiseSampler
+### FPWGTerrainNoiseSampler
 
 ```cpp
-const FTerrainNoiseSampler Sampler(NoiseParams);
+const FPWGTerrainNoiseSampler Sampler(NoiseParams);
 ```
 
 | Function | Description | Example |
@@ -442,50 +442,50 @@ const FTerrainNoiseSampler Sampler(NoiseParams);
 
 Pass original chunk dimensions and chunk-specific noise offsets when reproducing a generated chunk. Do not pass sampling window dimensions for this purpose.
 
-### FTerrainHeightEvaluator
+### FPWGTerrainHeightEvaluator
 
 Examples assume `Map` is a valid padded noise map, `Curve` is an `FRichCurve`, and `CellSize` and `Multiplier` are valid scaled values. Height values are relative to the chunk origin.
 
 | Static function | Description | Example |
 |---|---|---|
-| `EvaluateHeight(NoiseValue, HeightMultiplier, HeightCurve)` | Evaluate noise × multiplier × curve value (fallback 1 for an empty curve under the expected curve configuration). | `float H = FTerrainHeightEvaluator::EvaluateHeight(0.5f, Multiplier, Curve);` |
-| `EvaluateSampleHeight(NoiseMap, X, Y, HeightMultiplier, HeightCurve)` | Transform a known-valid integer noise sample into height. | `float H = FTerrainHeightEvaluator::EvaluateSampleHeight(Map, 10, 20, Multiplier, Curve);` |
-| `TrySampleHeight(NoiseMap, X, Y, HeightMultiplier, HeightCurve, OutHeight)` | Evaluate four heights and bilinearly interpolate. | `float H; FTerrainHeightEvaluator::TrySampleHeight(Map, 10.5, 20.25, Multiplier, Curve, H);` |
-| `EvaluateSampleNormal(NoiseMap, X, Y, CellSize, HeightMultiplier, HeightCurve)` | Fast central-difference normal at a valid logical integer sample. | `auto N = FTerrainHeightEvaluator::EvaluateSampleNormal(Map, 10, 20, CellSize, Multiplier, Curve);` |
-| `TrySampleNormal(NoiseMap, X, Y, CellSize, HeightMultiplier, HeightCurve, OutNormal)` | Validated central-difference normal at a fractional sample. | `FVector N; FTerrainHeightEvaluator::TrySampleNormal(Map, 10.5, 20.25, CellSize, Multiplier, Curve, N);` |
-| `CalculateSlopeDegrees(Normal)` | Inclination angle from world up. | `float D = FTerrainHeightEvaluator::CalculateSlopeDegrees(N);` |
-| `CalculateSlopePercentage(Normal)` | Grade from a valid upward-facing normal. | `float G = FTerrainHeightEvaluator::CalculateSlopePercentage(N);` |
+| `EvaluateHeight(NoiseValue, HeightMultiplier, HeightCurve)` | Evaluate noise × multiplier × curve value (fallback 1 for an empty curve under the expected curve configuration). | `float H = FPWGTerrainHeightEvaluator::EvaluateHeight(0.5f, Multiplier, Curve);` |
+| `EvaluateSampleHeight(NoiseMap, X, Y, HeightMultiplier, HeightCurve)` | Transform a known-valid integer noise sample into height. | `float H = FPWGTerrainHeightEvaluator::EvaluateSampleHeight(Map, 10, 20, Multiplier, Curve);` |
+| `TrySampleHeight(NoiseMap, X, Y, HeightMultiplier, HeightCurve, OutHeight)` | Evaluate four heights and bilinearly interpolate. | `float H; FPWGTerrainHeightEvaluator::TrySampleHeight(Map, 10.5, 20.25, Multiplier, Curve, H);` |
+| `EvaluateSampleNormal(NoiseMap, X, Y, CellSize, HeightMultiplier, HeightCurve)` | Fast central-difference normal at a valid logical integer sample. | `auto N = FPWGTerrainHeightEvaluator::EvaluateSampleNormal(Map, 10, 20, CellSize, Multiplier, Curve);` |
+| `TrySampleNormal(NoiseMap, X, Y, CellSize, HeightMultiplier, HeightCurve, OutNormal)` | Validated central-difference normal at a fractional sample. | `FVector N; FPWGTerrainHeightEvaluator::TrySampleNormal(Map, 10.5, 20.25, CellSize, Multiplier, Curve, N);` |
+| `CalculateSlopeDegrees(Normal)` | Inclination angle from world up. | `float D = FPWGTerrainHeightEvaluator::CalculateSlopeDegrees(N);` |
+| `CalculateSlopePercentage(Normal)` | Grade from a valid upward-facing normal. | `float G = FPWGTerrainHeightEvaluator::CalculateSlopePercentage(N);` |
 
-### FTerrainCoordinateUtility
-
-| Static function | Description | Example |
-|---|---|---|
-| `TryWorldToSampleCoordinate(WorldLocation, ChunkCenter, CellSize, MapSize, OutSampleCoordinate)` | Convert world XY using explicit geographical context, without an actor. | `FVector2D S; FTerrainCoordinateUtility::TryWorldToSampleCoordinate(XY, Center, 100.0, 241, S);` |
-| `TrySampleToWorldCoordinate(SampleCoordinate, ChunkCenter, CellSize, MapSize, OutWorldLocation)` | Convert logical sample position back to world XY. | `FVector2D P; FTerrainCoordinateUtility::TrySampleToWorldCoordinate(S, Center, 100.0, 241, P);` |
-
-### FTerrainTypeEvaluator
+### FPWGTerrainCoordinateUtility
 
 | Static function | Description | Example |
 |---|---|---|
-| `SortTerrainTypes(TerrainTypes)` | Remove invalid thresholds and stably sort ascending for repeated classification. | `FTerrainTypeEvaluator::SortTerrainTypes(Types);` |
-| `FindTerrainTypeIndex(NoiseValue, SortedTerrainTypes)` | Classify using a prepared array; returns `INDEX_NONE` on failure. | `int32 I = FTerrainTypeEvaluator::FindTerrainTypeIndex(0.6f, Types);` |
-| `TryEvaluateTerrainType(NoiseValue, TerrainTypes, OutTerrainType)` | Classify an unsorted palette in one pass without sorting or copying the array. | `FTerrainType T; FTerrainTypeEvaluator::TryEvaluateTerrainType(0.6f, Types, T);` |
+| `TryWorldToSampleCoordinate(WorldLocation, ChunkCenter, CellSize, MapSize, OutSampleCoordinate)` | Convert world XY using explicit geographical context, without an actor. | `FVector2D S; FPWGTerrainCoordinateUtility::TryWorldToSampleCoordinate(XY, Center, 100.0, 241, S);` |
+| `TrySampleToWorldCoordinate(SampleCoordinate, ChunkCenter, CellSize, MapSize, OutWorldLocation)` | Convert logical sample position back to world XY. | `FVector2D P; FPWGTerrainCoordinateUtility::TrySampleToWorldCoordinate(S, Center, 100.0, 241, P);` |
+
+### FPWGTerrainTypeEvaluator
+
+| Static function | Description | Example |
+|---|---|---|
+| `SortTerrainTypes(TerrainTypes)` | Remove invalid thresholds and stably sort ascending for repeated classification. | `FPWGTerrainTypeEvaluator::SortTerrainTypes(Types);` |
+| `FindTerrainTypeIndex(NoiseValue, SortedTerrainTypes)` | Classify using a prepared array; returns `INDEX_NONE` on failure. | `int32 I = FPWGTerrainTypeEvaluator::FindTerrainTypeIndex(0.6f, Types);` |
+| `TryEvaluateTerrainType(NoiseValue, TerrainTypes, OutTerrainType)` | Classify an unsorted palette in one pass without sorting or copying the array. | `FTerrainType T; FPWGTerrainTypeEvaluator::TryEvaluateTerrainType(0.6f, Types, T);` |
 
 ## 11. Blueprint noise utilities
 
-`UNoiseMapFunctionLibrary` provides independent noise and texture generation nodes. These names are based on the earlier uploaded library header and the later color-texture implementation discussed during development; verify the exact current declarations if the library has since changed.
+`UPWGNoiseMapFunctionLibrary` provides independent noise and texture generation nodes. These names are based on the earlier uploaded library header and the later color-texture implementation discussed during development; verify the exact current declarations if the library has since changed.
 
 | Function | Exposure | Description / example |
 |---|---|---|
-| `GenerateNoiseMap(Width, Height, GenerationParameters)` | Callable | Generate standalone noise data. `auto Map = UNoiseMapFunctionLibrary::GenerateNoiseMap(128, 128, NoiseParams);` |
-| `GenerateNoiseTexture(Width, Height, GenerationParameters)` | Callable | Generate a standalone grayscale noise texture. `auto* T = UNoiseMapFunctionLibrary::GenerateNoiseTexture(128, 128, NoiseParams);` |
-| `GenerateTextureFromNoiseMap(NoiseMap)` | Callable | Create a texture from existing stored colors. `auto* T = UNoiseMapFunctionLibrary::GenerateTextureFromNoiseMap(Map);` |
-| `GetNoiseValue(NoiseMap, X, Y)` | Pure | Read an integer noise sample. `float N = UNoiseMapFunctionLibrary::GetNoiseValue(Map, 10, 20);` |
-| `GetNoiseColor(NoiseMap, X, Y)` | Pure | Read the stored color. `auto C = UNoiseMapFunctionLibrary::GetNoiseColor(Map, 10, 20);` |
-| `IsNoiseMapValid(NoiseMap)` | Pure | Validate noise map data. `bool bValid = UNoiseMapFunctionLibrary::IsNoiseMapValid(Map);` |
-| `GetNoiseMapDimensions(NoiseMap, Width, Height)` | Pure | Return logical dimensions. `int32 W, H; UNoiseMapFunctionLibrary::GetNoiseMapDimensions(Map, W, H);` |
-| `GenerateTerrainColors(NoiseMap, TerrainPalette)` | Callable | Update stored colors using a palette. `UNoiseMapFunctionLibrary::GenerateTerrainColors(Map, Palette);` |
-| `GenerateColoredTextureFromNoiseMap(NoiseMap, TerrainPalette)` | Later native call; verify Blueprint exposure | Generate a palette-colored texture from a map copy. `auto* T = UNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(Map, Palette);` |
+| `GenerateNoiseMap(Width, Height, GenerationParameters)` | Callable | Generate standalone noise data. `auto Map = UPWGNoiseMapFunctionLibrary::GenerateNoiseMap(128, 128, NoiseParams);` |
+| `GenerateNoiseTexture(Width, Height, GenerationParameters)` | Callable | Generate a standalone grayscale noise texture. `auto* T = UPWGNoiseMapFunctionLibrary::GenerateNoiseTexture(128, 128, NoiseParams);` |
+| `GenerateTextureFromNoiseMap(NoiseMap)` | Callable | Create a texture from existing stored colors. `auto* T = UPWGNoiseMapFunctionLibrary::GenerateTextureFromNoiseMap(Map);` |
+| `GetNoiseValue(NoiseMap, X, Y)` | Pure | Read an integer noise sample. `float N = UPWGNoiseMapFunctionLibrary::GetNoiseValue(Map, 10, 20);` |
+| `GetNoiseColor(NoiseMap, X, Y)` | Pure | Read the stored color. `auto C = UPWGNoiseMapFunctionLibrary::GetNoiseColor(Map, 10, 20);` |
+| `IsNoiseMapValid(NoiseMap)` | Pure | Validate noise map data. `bool bValid = UPWGNoiseMapFunctionLibrary::IsNoiseMapValid(Map);` |
+| `GetNoiseMapDimensions(NoiseMap, Width, Height)` | Pure | Return logical dimensions. `int32 W, H; UPWGNoiseMapFunctionLibrary::GetNoiseMapDimensions(Map, W, H);` |
+| `GenerateTerrainColors(NoiseMap, TerrainPalette)` | Callable | Update stored colors using a palette. `UPWGNoiseMapFunctionLibrary::GenerateTerrainColors(Map, Palette);` |
+| `GenerateColoredTextureFromNoiseMap(NoiseMap, TerrainPalette)` | Later native call; verify Blueprint exposure | Generate a palette-colored texture from a map copy. `auto* T = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(Map, Palette);` |
 
 ## 12. Usage patterns and limitations
 

@@ -24,17 +24,17 @@ const TCHAR* GetTerrainRequestOutcomeName(ETerrainRequestOutcome Outcome)
 	}
 }
 
-FTerrainRequestTicket::FTerrainRequestTicket(const FTerrainRequestTrackerPtr& InTracker, const FTerrainRequestRecord& InRecord)
+FPWGTerrainRequestTicket::FPWGTerrainRequestTicket(const FTerrainRequestTrackerPtr& InTracker, const FTerrainRequestRecord& InRecord)
 	: Tracker(InTracker), Record(InRecord)
 {
 }
 
-FTerrainRequestTicket::~FTerrainRequestTicket()
+FPWGTerrainRequestTicket::~FPWGTerrainRequestTicket()
 {
 	Finish(ETerrainRequestOutcome::Abandoned);
 }
 
-void FTerrainRequestTicket::MarkDispatched(int32 LOD)
+void FPWGTerrainRequestTicket::MarkDispatched(int32 LOD)
 {
 	if (Tracker.IsValid())
 	{
@@ -42,7 +42,7 @@ void FTerrainRequestTicket::MarkDispatched(int32 LOD)
 	}
 }
 
-void FTerrainRequestTicket::MarkWorkerCompleted(double StartTimeSeconds, double EndTimeSeconds)
+void FPWGTerrainRequestTicket::MarkWorkerCompleted(double StartTimeSeconds, double EndTimeSeconds)
 {
 	if (Tracker.IsValid())
 	{
@@ -50,7 +50,7 @@ void FTerrainRequestTicket::MarkWorkerCompleted(double StartTimeSeconds, double 
 	}
 }
 
-void FTerrainRequestTicket::MarkDelivered()
+void FPWGTerrainRequestTicket::MarkDelivered()
 {
 	if (Tracker.IsValid())
 	{
@@ -58,7 +58,7 @@ void FTerrainRequestTicket::MarkDelivered()
 	}
 }
 
-void FTerrainRequestTicket::Finish(ETerrainRequestOutcome Outcome)
+void FPWGTerrainRequestTicket::Finish(ETerrainRequestOutcome Outcome)
 {
 	if (Tracker.IsValid())
 	{
@@ -66,13 +66,13 @@ void FTerrainRequestTicket::Finish(ETerrainRequestOutcome Outcome)
 	}
 }
 
-FTerrainRequestTracker::FTerrainRequestTracker(int32 InHistoryCapacity)
+FPWGTerrainRequestTracker::FPWGTerrainRequestTracker(int32 InHistoryCapacity)
 	: HistoryCapacity(FMath::Clamp(InHistoryCapacity, 0, 1000000))
 {
 	History.Reserve(HistoryCapacity);
 }
 
-FTerrainRequestTicketPtr FTerrainRequestTracker::RegisterRequest(ETerrainGenerationTaskType Type, uint64 RequestID, const FIntPoint& ChunkCoordinate, int32 LOD)
+FTerrainRequestTicketPtr FPWGTerrainRequestTracker::RegisterRequest(ETerrainGenerationTaskType Type, uint64 RequestID, const FIntPoint& ChunkCoordinate, int32 LOD)
 {
 	const int32 Index = static_cast<int32>(Type);
 	check(Index >= 0 && Index < static_cast<int32>(ETerrainGenerationTaskType::Count));
@@ -84,7 +84,7 @@ FTerrainRequestTicketPtr FTerrainRequestTracker::RegisterRequest(ETerrainGenerat
 	Record.QueuedLOD = LOD;
 	Record.EnqueueTimeSeconds = FPlatformTime::Seconds();
 
-	FTerrainRequestTicketPtr Ticket = MakeShared<FTerrainRequestTicket, ESPMode::ThreadSafe>(FTerrainRequestTrackerPtr(AsShared()), Record);
+	FTerrainRequestTicketPtr Ticket = MakeShared<FPWGTerrainRequestTicket, ESPMode::ThreadSafe>(FTerrainRequestTrackerPtr(AsShared()), Record);
 
 	{
 		FScopeLock Lock(&DataLock);
@@ -95,7 +95,7 @@ FTerrainRequestTicketPtr FTerrainRequestTracker::RegisterRequest(ETerrainGenerat
 	return Ticket;
 }
 
-void FTerrainRequestTracker::MarkDispatched(FTerrainRequestRecord& Record, int32 LOD)
+void FPWGTerrainRequestTracker::MarkDispatched(FTerrainRequestRecord& Record, int32 LOD)
 {
 	FScopeLock Lock(&DataLock);
 	if (Record.Outcome != ETerrainRequestOutcome::Pending || Record.bDispatched)
@@ -109,7 +109,7 @@ void FTerrainRequestTracker::MarkDispatched(FTerrainRequestRecord& Record, int32
 	++Snapshot.Statistics[static_cast<int32>(Record.Type)].Dispatched;
 }
 
-void FTerrainRequestTracker::MarkWorkerCompleted(FTerrainRequestRecord& Record, double StartTimeSeconds, double EndTimeSeconds)
+void FPWGTerrainRequestTracker::MarkWorkerCompleted(FTerrainRequestRecord& Record, double StartTimeSeconds, double EndTimeSeconds)
 {
 	FScopeLock Lock(&DataLock);
 	if (Record.Outcome != ETerrainRequestOutcome::Pending || !Record.bDispatched || Record.bWorkerCompleted)
@@ -125,7 +125,7 @@ void FTerrainRequestTracker::MarkWorkerCompleted(FTerrainRequestRecord& Record, 
 	Stats.TotalWorkerGenerationMs += Record.GetGenerationDurationMs();
 }
 
-void FTerrainRequestTracker::MarkDelivered(FTerrainRequestRecord& Record)
+void FPWGTerrainRequestTracker::MarkDelivered(FTerrainRequestRecord& Record)
 {
 	FScopeLock Lock(&DataLock);
 	if (Record.Outcome != ETerrainRequestOutcome::Pending || !Record.bWorkerCompleted || Record.bDelivered)
@@ -138,7 +138,7 @@ void FTerrainRequestTracker::MarkDelivered(FTerrainRequestRecord& Record)
 	++Snapshot.Statistics[static_cast<int32>(Record.Type)].Delivered;
 }
 
-void FTerrainRequestTracker::Finish(FTerrainRequestRecord& Record, ETerrainRequestOutcome Outcome)
+void FPWGTerrainRequestTracker::Finish(FTerrainRequestRecord& Record, ETerrainRequestOutcome Outcome)
 {
 	const int32 OutcomeIndex = static_cast<int32>(Outcome);
 	if (OutcomeIndex <= static_cast<int32>(ETerrainRequestOutcome::Pending) || OutcomeIndex >= static_cast<int32>(ETerrainRequestOutcome::Count))
@@ -199,7 +199,7 @@ void FTerrainRequestTracker::Finish(FTerrainRequestRecord& Record, ETerrainReque
 	Snapshot.OverwrittenRecords = Snapshot.TotalTerminalRecords - static_cast<uint64>(Snapshot.StoredRecords);
 }
 
-void FTerrainRequestTracker::BuildSnapshot(FTerrainRequestSnapshot& OutSnapshot, TArray<FTerrainRequestRecord>* OutRecentRecords) const
+void FPWGTerrainRequestTracker::BuildSnapshot(FTerrainRequestSnapshot& OutSnapshot, TArray<FTerrainRequestRecord>* OutRecentRecords) const
 {
 	FScopeLock Lock(&DataLock);
 	OutSnapshot = Snapshot;
@@ -216,7 +216,7 @@ void FTerrainRequestTracker::BuildSnapshot(FTerrainRequestSnapshot& OutSnapshot,
 	}
 }
 
-uint64 FTerrainRequestTracker::GetAllocatedBytes() const
+uint64 FPWGTerrainRequestTracker::GetAllocatedBytes() const
 {
 	FScopeLock Lock(&DataLock);
 	return static_cast<uint64>(History.GetAllocatedSize());

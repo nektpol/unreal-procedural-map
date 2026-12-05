@@ -7,10 +7,10 @@
 #include "NoiseMap/PWGNoiseMap.h"
 #include "PWGNoiseMapFunctionLibrary.generated.h"
 
-class UTerrainPalette;
+class UPWGTerrainPalette;
 
 UCLASS()
-class UNoiseMapFunctionLibrary : public UBlueprintFunctionLibrary
+class UPWGNoiseMapFunctionLibrary : public UBlueprintFunctionLibrary
 {
 	GENERATED_BODY()
 
@@ -38,11 +38,11 @@ public:
 	static void GetNoiseMapDimensions(const FNoiseMap& NoiseMap, int32& Width, int32& Height);
 	
 	UFUNCTION(BlueprintCallable,Category = "Procedural Generation|Noise")
-	static void GenerateTerrainColors(UPARAM(ref) FNoiseMap& NoiseMap,const UTerrainPalette* TerrainPalette);
+	static void GenerateTerrainColors(UPARAM(ref) FNoiseMap& NoiseMap,const UPWGTerrainPalette* TerrainPalette);
 
 	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
-	static UTexture2D* GenerateColoredNoiseTexture(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters, const UTerrainPalette* TerrainPalette);
+	static UTexture2D* GenerateColoredNoiseTexture(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters, const UPWGTerrainPalette* TerrainPalette);
 
 	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
-	static UTexture2D* GenerateColoredTextureFromNoiseMap(const FNoiseMap& NoiseMap, const UTerrainPalette* TerrainPalette);
+	static UTexture2D* GenerateColoredTextureFromNoiseMap(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette);
 };

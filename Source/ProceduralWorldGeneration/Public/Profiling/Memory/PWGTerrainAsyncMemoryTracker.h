@@ -7,13 +7,13 @@
 #include "Profiling/Memory/PWGTerrainAsyncMemoryTypes.h"
 #include "Templates/SharedPointer.h"
 
-class PROCEDURALWORLDGENERATION_API FTerrainAsyncMemoryTracker
+class PROCEDURALWORLDGENERATION_API FPWGTerrainAsyncMemoryTracker
 {
 public:
-	FTerrainAsyncMemoryTracker() = default;
+	FPWGTerrainAsyncMemoryTracker() = default;
 
-	FTerrainAsyncMemoryTracker(const FTerrainAsyncMemoryTracker&) = delete;
-	FTerrainAsyncMemoryTracker& operator=(const FTerrainAsyncMemoryTracker&) = delete;
+	FPWGTerrainAsyncMemoryTracker(const FPWGTerrainAsyncMemoryTracker&) = delete;
+	FPWGTerrainAsyncMemoryTracker& operator=(const FPWGTerrainAsyncMemoryTracker&) = delete;
 
 	void RegisterAllocation(ETerrainAsyncMemoryCategory Category, uint64 Bytes);
 
@@ -33,4 +33,4 @@ private:
 	static void ReleaseStatistics(FTerrainAsyncMemoryStatistics& Statistics, uint64 Bytes);
 };
 
-using FTerrainAsyncMemoryTrackerPtr = TSharedPtr<FTerrainAsyncMemoryTracker, ESPMode::ThreadSafe>;
+using FTerrainAsyncMemoryTrackerPtr = TSharedPtr<FPWGTerrainAsyncMemoryTracker, ESPMode::ThreadSafe>;

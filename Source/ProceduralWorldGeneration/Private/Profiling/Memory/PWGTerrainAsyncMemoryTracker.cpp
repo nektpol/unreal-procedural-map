@@ -4,7 +4,7 @@
 
 #include "Misc/ScopeLock.h"
 
-void FTerrainAsyncMemoryTracker::RegisterStatistics(FTerrainAsyncMemoryStatistics& Statistics, uint64 Bytes)
+void FPWGTerrainAsyncMemoryTracker::RegisterStatistics(FTerrainAsyncMemoryStatistics& Statistics, uint64 Bytes)
 {
 	Statistics.CurrentBytes += Bytes;
 
@@ -16,7 +16,7 @@ void FTerrainAsyncMemoryTracker::RegisterStatistics(FTerrainAsyncMemoryStatistic
 	Statistics.PeakBytes = FMath::Max(Statistics.PeakBytes, Statistics.CurrentBytes);
 }
 
-void FTerrainAsyncMemoryTracker::ReleaseStatistics(FTerrainAsyncMemoryStatistics& Statistics, uint64 Bytes)
+void FPWGTerrainAsyncMemoryTracker::ReleaseStatistics(FTerrainAsyncMemoryStatistics& Statistics, uint64 Bytes)
 {
 	check(Statistics.CurrentBytes >= Bytes);
 	check(Statistics.ActivePayloads > 0);
@@ -26,7 +26,7 @@ void FTerrainAsyncMemoryTracker::ReleaseStatistics(FTerrainAsyncMemoryStatistics
 	--Statistics.ActivePayloads;
 }
 
-void FTerrainAsyncMemoryTracker::RegisterAllocation(ETerrainAsyncMemoryCategory Category, uint64 Bytes)
+void FPWGTerrainAsyncMemoryTracker::RegisterAllocation(ETerrainAsyncMemoryCategory Category, uint64 Bytes)
 {
 	const int32 Index = static_cast<int32>(Category);
 
@@ -39,7 +39,7 @@ void FTerrainAsyncMemoryTracker::RegisterAllocation(ETerrainAsyncMemoryCategory 
 	RegisterStatistics(Snapshot.Total, Bytes);
 }
 
-void FTerrainAsyncMemoryTracker::ReleaseAllocation(ETerrainAsyncMemoryCategory Category, uint64 Bytes)
+void FPWGTerrainAsyncMemoryTracker::ReleaseAllocation(ETerrainAsyncMemoryCategory Category, uint64 Bytes)
 {
 	const int32 Index = static_cast<int32>(Category);
 
@@ -52,14 +52,14 @@ void FTerrainAsyncMemoryTracker::ReleaseAllocation(ETerrainAsyncMemoryCategory C
 	ReleaseStatistics(Snapshot.Total, Bytes);
 }
 
-void FTerrainAsyncMemoryTracker::BuildSnapshot(FTerrainAsyncMemorySnapshot& OutSnapshot) const
+void FPWGTerrainAsyncMemoryTracker::BuildSnapshot(FTerrainAsyncMemorySnapshot& OutSnapshot) const
 {
 	FScopeLock Lock(&DataLock);
 
 	OutSnapshot = Snapshot;
 }
 
-void FTerrainAsyncMemoryTracker::ResetPeaks()
+void FPWGTerrainAsyncMemoryTracker::ResetPeaks()
 {
 	FScopeLock Lock(&DataLock);
 

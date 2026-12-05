@@ -10,18 +10,18 @@
 #include "Debug/PWGTerrainDebugCollisionState.h"
 #include "PWGTerrainDebugComponent.generated.h"
 
-class ATerrainManager;
-class ATerrainChunk;
+class APWGTerrainManager;
+class APWGTerrainChunk;
 class UTextRenderComponent;
 struct FTerrainSurfaceData;
 
 UCLASS(ClassGroup = (Terrain), meta = (BlueprintSpawnableComponent))
-class PROCEDURALWORLDGENERATION_API UTerrainDebugComponent : public UActorComponent
+class PROCEDURALWORLDGENERATION_API UPWGTerrainDebugComponent : public UActorComponent
 {
 	GENERATED_BODY()
 
 public:
-	UTerrainDebugComponent();
+	UPWGTerrainDebugComponent();
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -50,7 +50,7 @@ private:
 			ToolTip = "Settings for this manager's terrain overlay, surface inspector, and debug drawing."))
 	FTerrainDebugSettings DebugSettings;
 
-	TWeakObjectPtr<ATerrainManager> TerrainManager;
+	TWeakObjectPtr<APWGTerrainManager> TerrainManager;
 
 	FTerrainDebugSnapshot DebugSnapshot;
 
@@ -92,7 +92,7 @@ private:
 
 	void ClearScreenMessages() const;
 	
-	TSet<TWeakObjectPtr<ATerrainChunk>> TintedChunks;
+	TSet<TWeakObjectPtr<APWGTerrainChunk>> TintedChunks;
 
 	void UpdateSurfaceTint();
 

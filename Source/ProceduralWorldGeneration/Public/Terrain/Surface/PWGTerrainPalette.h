@@ -11,7 +11,7 @@
  * 
  */
 UCLASS(BlueprintType)
-class PROCEDURALWORLDGENERATION_API UTerrainPalette : public UDataAsset
+class PROCEDURALWORLDGENERATION_API UPWGTerrainPalette : public UDataAsset
 {
 	GENERATED_BODY()
 public:

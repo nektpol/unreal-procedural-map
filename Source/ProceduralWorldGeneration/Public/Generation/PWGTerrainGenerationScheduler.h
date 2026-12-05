@@ -8,7 +8,7 @@
 #include "Generation/PWGTerrainGenerationPriority.h"
 #include "Profiling/PWGTerrainProfilingContext.h"
 
-class PROCEDURALWORLDGENERATION_API FTerrainGenerationScheduler : public TSharedFromThis<FTerrainGenerationScheduler, ESPMode::ThreadSafe>
+class PROCEDURALWORLDGENERATION_API FPWGTerrainGenerationScheduler : public TSharedFromThis<FPWGTerrainGenerationScheduler, ESPMode::ThreadSafe>
 {
 public:
 	using FCompletion = TFunction<void()>;
@@ -96,6 +96,6 @@ private:
 
 	void DiscardInvalidCompletedResults();
 	
-	FTerrainAsyncMemoryTrackerPtr MemoryTracker = MakeShared<FTerrainAsyncMemoryTracker, ESPMode::ThreadSafe>();
+	FTerrainAsyncMemoryTrackerPtr MemoryTracker = MakeShared<FPWGTerrainAsyncMemoryTracker, ESPMode::ThreadSafe>();
 
 };

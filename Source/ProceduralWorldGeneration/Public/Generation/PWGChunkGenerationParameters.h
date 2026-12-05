@@ -6,7 +6,7 @@
 #include "Curves/RichCurve.h"
 #include "PWGChunkGenerationParameters.generated.h"
 
-class UTerrainPalette;
+class UPWGTerrainPalette;
 
 USTRUCT(BlueprintType)
 struct FChunkGenerationParameters
@@ -44,7 +44,7 @@ struct FChunkGenerationParameters
 	UPROPERTY(EditAnywhere, BlueprintReadWrite,Category = "Map Generation",
 		meta = (AllowPrivateAccess = "true",
 			ToolTip = "Palette used to classify terrain from normalized noise and color the terrain texture."))
-	TObjectPtr<UTerrainPalette> TerrainPalette;
+	TObjectPtr<UPWGTerrainPalette> TerrainPalette;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite,Category = "Materials",
 		meta = (AllowPrivateAccess = "true",

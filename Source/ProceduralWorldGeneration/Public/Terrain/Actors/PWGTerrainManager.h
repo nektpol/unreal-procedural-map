@@ -18,21 +18,21 @@
 #include "Profiling/Memory/PWGTerrainMemoryTypes.h"
 #include "PWGTerrainManager.generated.h"
 
-class ATerrainChunk;
-class UTerrainDebugComponent;
+class APWGTerrainChunk;
+class UPWGTerrainDebugComponent;
 struct FTerrainDebugSnapshot;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaReady, FGuid, RequestID, FTerrainReadinessProgress, Progress);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaProgressUpdated, FGuid, RequestID, FTerrainReadinessProgress, Progress);
 
 UCLASS()
-class PROCEDURALWORLDGENERATION_API ATerrainManager : public AActor
+class PROCEDURALWORLDGENERATION_API APWGTerrainManager : public AActor
 {
 	GENERATED_BODY()
 
 public:
 
-	ATerrainManager();
+	APWGTerrainManager();
 
 	
 	virtual void Tick(float DeltaSeconds) override;
@@ -50,10 +50,10 @@ public:
 	FVector GetChunkWorldLocation(const FIntPoint& ChunkCoord) const;
 
 	UFUNCTION(BlueprintPure, Category = "Terrain")
-	ATerrainChunk* GetChunkAtCoordinate(const FIntPoint& ChunkCoord) const;
+	APWGTerrainChunk* GetChunkAtCoordinate(const FIntPoint& ChunkCoord) const;
 
 	UFUNCTION(BlueprintPure, Category = "Terrain")
-	ATerrainChunk* GetChunkAtLocation(const FVector& WorldLocation) const;
+	APWGTerrainChunk* GetChunkAtLocation(const FVector& WorldLocation) const;
 
 	UFUNCTION(BlueprintPure, Category = "Terrain|Readiness")
 	bool IsChunkReady(const FIntPoint& ChunkCoord, ETerrainReadinessType ReadinessType) const;
@@ -117,7 +117,7 @@ public:
 	void BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) const;
 	
 	UFUNCTION(BlueprintPure, Category = "Terrain|Debug")
-	UTerrainDebugComponent* GetTerrainDebugComponent() const {return TerrainDebugComponent.Get();}
+	UPWGTerrainDebugComponent* GetTerrainDebugComponent() const {return TerrainDebugComponent.Get();}
 	
 	FTerrainProfilerPtr GetTerrainProfiler() const;
 	FTerrainRequestTrackerPtr GetTerrainRequestTracker() const;
@@ -143,7 +143,7 @@ private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Terrain|Debug",
 		meta = (AllowPrivateAccess = "true",
 			ToolTip = "Component that draws this manager's terrain debug overlay and surface inspector."))
-	TObjectPtr<UTerrainDebugComponent> TerrainDebugComponent;
+	TObjectPtr<UPWGTerrainDebugComponent> TerrainDebugComponent;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Terrain|LOD",
 		meta = (AllowPrivateAccess = "true",
@@ -198,18 +198,18 @@ private:
 		meta = (AllowPrivateAccess = "true", ToolTip = "Generation priority for terrain requested by the viewer's position."))
 	ETerrainStreamingPriority CameraStreamingPriority = ETerrainStreamingPriority::Normal;
 	
-	TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
+	TSharedPtr<FPWGTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
 	float MaxViewDistance = 0;
 	
 	UPROPERTY(Transient, DuplicateTransient)
-	TMap<FIntPoint, TObjectPtr<ATerrainChunk>> TerrainMap;
+	TMap<FIntPoint, TObjectPtr<APWGTerrainChunk>> TerrainMap;
 	
 	UPROPERTY(Transient, DuplicateTransient)
-	TArray<ATerrainChunk*> LastFrameVisibleTerrainChunks;
+	TArray<APWGTerrainChunk*> LastFrameVisibleTerrainChunks;
 	
 	UPROPERTY(Transient, DuplicateTransient)
-	TArray<TObjectPtr<ATerrainChunk>> ChunkPool;
+	TArray<TObjectPtr<APWGTerrainChunk>> ChunkPool;
 	
 	UPROPERTY(Transient)
 	TMap<FGuid, FTerrainReadinessRequest> ReadinessRequests;
@@ -228,7 +228,7 @@ private:
 	FVector GetPawnLocation() const;
 	FVector PawnLocation;
 	
-	ATerrainChunk* AcquireChunk(const FIntPoint& ChunkCoord);
+	APWGTerrainChunk* AcquireChunk(const FIntPoint& ChunkCoord);
 	
 	UPROPERTY(Transient)
 	APawn* Pawn = nullptr;
@@ -239,8 +239,8 @@ private:
 	void InitializeLODSettings();
 	int32 GetLODForDistanceSquared(double DistanceSquared) const;
 	
-	bool CanRecycleChunk(const ATerrainChunk* Chunk) const;
-	void ReleaseChunk(ATerrainChunk* Chunk);
+	bool CanRecycleChunk(const APWGTerrainChunk* Chunk) const;
+	void ReleaseChunk(APWGTerrainChunk* Chunk);
 	void RecycleDistantChunks();
 
 	

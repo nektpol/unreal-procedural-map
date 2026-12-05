@@ -14,7 +14,7 @@
 #include "Recording/PWGSessionRecorder.h"
 #include "Profiling/PWGTimelineHistory.h"
 
-class ATerrainManager;
+class APWGTerrainManager;
 class UWorld;
 
 enum class EPWGMonitorSessionState : uint8
@@ -33,7 +33,7 @@ struct FPWGMonitorWorldEntry
 
 struct FPWGMonitorManagerEntry
 {
-	TWeakObjectPtr<ATerrainManager> Manager;
+	TWeakObjectPtr<APWGTerrainManager> Manager;
 
 	FString DisplayName;
 };

@@ -14,18 +14,18 @@
 #include "Engine/Engine.h"
 #include "CollisionQueryParams.h"
 
-UTerrainDebugComponent::UTerrainDebugComponent()
+UPWGTerrainDebugComponent::UPWGTerrainDebugComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 	PrimaryComponentTick.TickInterval = 0.1f;
 }
 
-void UTerrainDebugComponent::BeginPlay()
+void UPWGTerrainDebugComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	TerrainManager = Cast<ATerrainManager>(GetOwner());
+	TerrainManager = Cast<APWGTerrainManager>(GetOwner());
 
 	if (!TerrainManager.IsValid())
 	{
@@ -38,7 +38,7 @@ void UTerrainDebugComponent::BeginPlay()
 	ApplyDebugSettings();
 }
 
-void UTerrainDebugComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+void UPWGTerrainDebugComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	SetComponentTickEnabled(false);
 
@@ -59,7 +59,7 @@ void UTerrainDebugComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void UTerrainDebugComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+void UPWGTerrainDebugComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
@@ -82,36 +82,36 @@ void UTerrainDebugComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	DrawDebugInformation();
 }
 
-void UTerrainDebugComponent::SetDebugEnabled(bool bEnabled)
+void UPWGTerrainDebugComponent::SetDebugEnabled(bool bEnabled)
 {
 	DebugSettings.bEnabled = bEnabled;
 
 	ApplyDebugSettings();
 }
 
-bool UTerrainDebugComponent::IsDebugEnabled() const
+bool UPWGTerrainDebugComponent::IsDebugEnabled() const
 {
 	return DebugSettings.bEnabled;
 }
 
-void UTerrainDebugComponent::SetDebugSettings(const FTerrainDebugSettings& InSettings)
+void UPWGTerrainDebugComponent::SetDebugSettings(const FTerrainDebugSettings& InSettings)
 {
 	DebugSettings = InSettings;
 
 	ApplyDebugSettings();
 }
 
-FTerrainDebugSettings UTerrainDebugComponent::GetDebugSettings() const
+FTerrainDebugSettings UPWGTerrainDebugComponent::GetDebugSettings() const
 {
 	return DebugSettings;
 }
 
-const FTerrainDebugSnapshot& UTerrainDebugComponent::GetDebugSnapshot() const
+const FTerrainDebugSnapshot& UPWGTerrainDebugComponent::GetDebugSnapshot() const
 {
 	return DebugSnapshot;
 }
 
-void UTerrainDebugComponent::ApplyDebugSettings()
+void UPWGTerrainDebugComponent::ApplyDebugSettings()
 {
 	DebugSettings.RefreshInterval = FMath::IsFinite(DebugSettings.RefreshInterval)
 		? FMath::Max(0.01f, DebugSettings.RefreshInterval)
@@ -196,15 +196,15 @@ void UTerrainDebugComponent::ApplyDebugSettings()
 	}
 }
 
-void UTerrainDebugComponent::RefreshDebugSnapshot()
+void UPWGTerrainDebugComponent::RefreshDebugSnapshot()
 {
-	if (const ATerrainManager* Manager = TerrainManager.Get())
+	if (const APWGTerrainManager* Manager = TerrainManager.Get())
 	{
 		Manager->BuildDebugSnapshot(DebugSnapshot);
 	}
 }
 
-void UTerrainDebugComponent::DrawDebugInformation() const
+void UPWGTerrainDebugComponent::DrawDebugInformation() const
 {
 	if (!DebugSettings.bEnabled || !GetWorld())
 	{
@@ -226,7 +226,7 @@ void UTerrainDebugComponent::DrawDebugInformation() const
 	DrawSurfaceInspector();
 }
 
-bool UTerrainDebugComponent::ShouldDrawChunk(const FTerrainDebugChunkData& ChunkData) const
+bool UPWGTerrainDebugComponent::ShouldDrawChunk(const FTerrainDebugChunkData& ChunkData) const
 {
 	if (!ChunkData.Bounds.bIsValid)
 	{
@@ -242,7 +242,7 @@ bool UTerrainDebugComponent::ShouldDrawChunk(const FTerrainDebugChunkData& Chunk
 	return DistanceSquared <= MaxDistanceSquared;
 }
 
-FColor UTerrainDebugComponent::GetChunkDebugColor(const FTerrainDebugChunkData& ChunkData) const
+FColor UPWGTerrainDebugComponent::GetChunkDebugColor(const FTerrainDebugChunkData& ChunkData) const
 {
 	switch (DebugSettings.ColorMode)
 	{
@@ -263,12 +263,12 @@ FColor UTerrainDebugComponent::GetChunkDebugColor(const FTerrainDebugChunkData& 
 	}
 }
 
-float UTerrainDebugComponent::GetDebugDrawLifetime() const
+float UPWGTerrainDebugComponent::GetDebugDrawLifetime() const
 {
 	return DebugSettings.RefreshInterval + 0.05f;
 }
 
-void UTerrainDebugComponent::DrawChunkBounds(const FTerrainDebugChunkData& ChunkData, const FColor& Color, const TSet<FIntPoint>& DrawnCoordinates) const
+void UPWGTerrainDebugComponent::DrawChunkBounds(const FTerrainDebugChunkData& ChunkData, const FColor& Color, const TSet<FIntPoint>& DrawnCoordinates) const
 {
 #if ENABLE_DRAW_DEBUG
 
@@ -315,7 +315,7 @@ void UTerrainDebugComponent::DrawChunkBounds(const FTerrainDebugChunkData& Chunk
 #endif
 }
 
-void UTerrainDebugComponent::DrawChunks() const
+void UPWGTerrainDebugComponent::DrawChunks() const
 {
 	if (!DebugSettings.bDrawChunkBounds)
 	{
@@ -345,7 +345,7 @@ void UTerrainDebugComponent::DrawChunks() const
 	}
 }
 
-ETerrainDebugGenerationState UTerrainDebugComponent::GetChunkGenerationState(const FTerrainDebugChunkData& ChunkData) const
+ETerrainDebugGenerationState UPWGTerrainDebugComponent::GetChunkGenerationState(const FTerrainDebugChunkData& ChunkData) const
 {
 	if (!ChunkData.bNoiseReady)
 	{
@@ -369,7 +369,7 @@ ETerrainDebugGenerationState UTerrainDebugComponent::GetChunkGenerationState(con
 	return ETerrainDebugGenerationState::NoiseReady;
 }
 
-FString UTerrainDebugComponent::GetChunkGenerationStateText(const FTerrainDebugChunkData& ChunkData) const
+FString UPWGTerrainDebugComponent::GetChunkGenerationStateText(const FTerrainDebugChunkData& ChunkData) const
 {
 	switch (GetChunkGenerationState(ChunkData))
 	{
@@ -396,7 +396,7 @@ FString UTerrainDebugComponent::GetChunkGenerationStateText(const FTerrainDebugC
 	}
 }
 
-FColor UTerrainDebugComponent::GetChunkVisibilityColor(const FTerrainDebugChunkData& ChunkData) const
+FColor UPWGTerrainDebugComponent::GetChunkVisibilityColor(const FTerrainDebugChunkData& ChunkData) const
 {
 	if (ChunkData.bRequiredByStreamingSource)
 	{
@@ -411,7 +411,7 @@ FColor UTerrainDebugComponent::GetChunkVisibilityColor(const FTerrainDebugChunkD
 	return DebugSettings.HiddenChunkColor;
 }
 
-FColor UTerrainDebugComponent::GetChunkLODColor(const FTerrainDebugChunkData& ChunkData) const
+FColor UPWGTerrainDebugComponent::GetChunkLODColor(const FTerrainDebugChunkData& ChunkData) const
 {
 	const int32 LOD = ChunkData.CurrentLOD;
 
@@ -423,7 +423,7 @@ FColor UTerrainDebugComponent::GetChunkLODColor(const FTerrainDebugChunkData& Ch
 	return DebugSettings.LODColors[LOD];
 }
 
-FColor UTerrainDebugComponent::GetChunkGenerationColor(const FTerrainDebugChunkData& ChunkData) const
+FColor UPWGTerrainDebugComponent::GetChunkGenerationColor(const FTerrainDebugChunkData& ChunkData) const
 {
 	switch (GetChunkGenerationState(ChunkData))
 	{
@@ -450,12 +450,12 @@ FColor UTerrainDebugComponent::GetChunkGenerationColor(const FTerrainDebugChunkD
 	}
 }
 
-FString UTerrainDebugComponent::FormatLOD(int32 LOD) const
+FString UPWGTerrainDebugComponent::FormatLOD(int32 LOD) const
 {
 	return LOD == INDEX_NONE ? TEXT("-") : FString::FromInt(LOD);
 }
 
-FString UTerrainDebugComponent::BuildChunkDebugLabel(const FTerrainDebugChunkData& ChunkData) const
+FString UPWGTerrainDebugComponent::BuildChunkDebugLabel(const FTerrainDebugChunkData& ChunkData) const
 {
 	TArray<FString, TInlineAllocator<4>> Lines;
 
@@ -485,9 +485,9 @@ FString UTerrainDebugComponent::BuildChunkDebugLabel(const FTerrainDebugChunkDat
 	return FString::Join(Lines, TEXT("\n"));
 }
 
-const FTerrainDebugChunkData* UTerrainDebugComponent::FindViewerChunk() const
+const FTerrainDebugChunkData* UPWGTerrainDebugComponent::FindViewerChunk() const
 {
-	const ATerrainManager* Manager = TerrainManager.Get();
+	const APWGTerrainManager* Manager = TerrainManager.Get();
 
 	if (!IsValid(Manager))
 	{
@@ -503,12 +503,12 @@ const FTerrainDebugChunkData* UTerrainDebugComponent::FindViewerChunk() const
 		});
 }
 
-uint64 UTerrainDebugComponent::GetScreenMessageKey(uint32 MessageIndex) const
+uint64 UPWGTerrainDebugComponent::GetScreenMessageKey(uint32 MessageIndex) const
 {
 	return (static_cast<uint64>(GetUniqueID()) << 32) | MessageIndex;
 }
 
-void UTerrainDebugComponent::DrawCurrentChunkInformation() const
+void UPWGTerrainDebugComponent::DrawCurrentChunkInformation() const
 {
 #if !UE_BUILD_SHIPPING
 
@@ -568,7 +568,7 @@ void UTerrainDebugComponent::DrawCurrentChunkInformation() const
 #endif
 }
 
-void UTerrainDebugComponent::ClearScreenMessages() const
+void UPWGTerrainDebugComponent::ClearScreenMessages() const
 {
 #if !UE_BUILD_SHIPPING
 
@@ -580,7 +580,7 @@ void UTerrainDebugComponent::ClearScreenMessages() const
 #endif
 }
 
-void UTerrainDebugComponent::UpdateSurfaceTint()
+void UPWGTerrainDebugComponent::UpdateSurfaceTint()
 {
 	if (!DebugSettings.bDrawSurfaceTint || !TerrainManager.IsValid())
 	{
@@ -588,7 +588,7 @@ void UTerrainDebugComponent::UpdateSurfaceTint()
 		return;
 	}
 
-	TSet<TWeakObjectPtr<ATerrainChunk>> UpdatedChunks;
+	TSet<TWeakObjectPtr<APWGTerrainChunk>> UpdatedChunks;
 
 	for (const FTerrainDebugChunkData& ChunkData : DebugSnapshot.Chunks)
 	{
@@ -597,7 +597,7 @@ void UTerrainDebugComponent::UpdateSurfaceTint()
 			continue;
 		}
 
-		ATerrainChunk* Chunk = TerrainManager->GetChunkAtCoordinate(ChunkData.ChunkCoordinate);
+		APWGTerrainChunk* Chunk = TerrainManager->GetChunkAtCoordinate(ChunkData.ChunkCoordinate);
 
 		if (!IsValid(Chunk))
 		{
@@ -608,14 +608,14 @@ void UTerrainDebugComponent::UpdateSurfaceTint()
 
 		Chunk->SetDebugTint(Color, DebugSettings.SurfaceTintStrength);
 
-		UpdatedChunks.Add(TWeakObjectPtr<ATerrainChunk>(Chunk));
+		UpdatedChunks.Add(TWeakObjectPtr<APWGTerrainChunk>(Chunk));
 	}
 
-	for (const TWeakObjectPtr<ATerrainChunk>& WeakChunk : TintedChunks)
+	for (const TWeakObjectPtr<APWGTerrainChunk>& WeakChunk : TintedChunks)
 	{
 		if (!UpdatedChunks.Contains(WeakChunk))
 		{
-			if (ATerrainChunk* Chunk = WeakChunk.Get())
+			if (APWGTerrainChunk* Chunk = WeakChunk.Get())
 			{
 				Chunk->ClearDebugTint();
 			}
@@ -625,11 +625,11 @@ void UTerrainDebugComponent::UpdateSurfaceTint()
 	TintedChunks = MoveTemp(UpdatedChunks);
 }
 
-void UTerrainDebugComponent::ClearSurfaceTint()
+void UPWGTerrainDebugComponent::ClearSurfaceTint()
 {
-	for (const TWeakObjectPtr<ATerrainChunk>& WeakChunk : TintedChunks)
+	for (const TWeakObjectPtr<APWGTerrainChunk>& WeakChunk : TintedChunks)
 	{
-		if (ATerrainChunk* Chunk = WeakChunk.Get())
+		if (APWGTerrainChunk* Chunk = WeakChunk.Get())
 		{
 			Chunk->ClearDebugTint();
 		}
@@ -637,7 +637,7 @@ void UTerrainDebugComponent::ClearSurfaceTint()
 
 	TintedChunks.Reset();
 }
-void UTerrainDebugComponent::UpdateChunkLabel(const FTerrainDebugChunkData& ChunkData)
+void UPWGTerrainDebugComponent::UpdateChunkLabel(const FTerrainDebugChunkData& ChunkData)
 {
 	const FString Label = BuildChunkDebugLabel(ChunkData);
 
@@ -679,7 +679,7 @@ void UTerrainDebugComponent::UpdateChunkLabel(const FTerrainDebugChunkData& Chun
 	TextComponent->SetVisibility(true);
 }
 
-void UTerrainDebugComponent::UpdateChunkLabels()
+void UPWGTerrainDebugComponent::UpdateChunkLabels()
 {
 	const bool bDrawLabels = DebugSettings.bDrawChunkCoordinates
 		|| DebugSettings.bDrawChunkLOD
@@ -724,7 +724,7 @@ void UTerrainDebugComponent::UpdateChunkLabels()
 	}
 }
 
-void UTerrainDebugComponent::ClearChunkLabels()
+void UPWGTerrainDebugComponent::ClearChunkLabels()
 {
 	for (auto& Pair : ChunkLabels)
 	{
@@ -737,7 +737,7 @@ void UTerrainDebugComponent::ClearChunkLabels()
 	ChunkLabels.Empty();
 }
 
-void UTerrainDebugComponent::DrawRadius(const FVector& Center, double Radius, const FColor& Color) const
+void UPWGTerrainDebugComponent::DrawRadius(const FVector& Center, double Radius, const FColor& Color) const
 {
 #if ENABLE_DRAW_DEBUG
 
@@ -771,7 +771,7 @@ void UTerrainDebugComponent::DrawRadius(const FVector& Center, double Radius, co
 #endif
 }
 
-void UTerrainDebugComponent::DrawStreamingDistances() const
+void UPWGTerrainDebugComponent::DrawStreamingDistances() const
 {
 	const FVector& Center = DebugSnapshot.ViewerLocation;
 
@@ -791,7 +791,7 @@ void UTerrainDebugComponent::DrawStreamingDistances() const
 	}
 }
 
-FColor UTerrainDebugComponent::GetStreamingPriorityColor(ETerrainStreamingPriority Priority) const
+FColor UPWGTerrainDebugComponent::GetStreamingPriorityColor(ETerrainStreamingPriority Priority) const
 {
 	switch (Priority)
 	{
@@ -812,7 +812,7 @@ FColor UTerrainDebugComponent::GetStreamingPriorityColor(ETerrainStreamingPriori
 	}
 }
 
-void UTerrainDebugComponent::DrawStreamingSources() const
+void UPWGTerrainDebugComponent::DrawStreamingSources() const
 {
 #if ENABLE_DRAW_DEBUG
 
@@ -856,7 +856,7 @@ void UTerrainDebugComponent::DrawStreamingSources() const
 #endif
 }
 
-ETerrainDebugCollisionState UTerrainDebugComponent::GetChunkCollisionState(const FTerrainDebugChunkData& ChunkData) const
+ETerrainDebugCollisionState UPWGTerrainDebugComponent::GetChunkCollisionState(const FTerrainDebugChunkData& ChunkData) const
 {
 	if (!ChunkData.bCollisionRequired)
 	{
@@ -876,7 +876,7 @@ ETerrainDebugCollisionState UTerrainDebugComponent::GetChunkCollisionState(const
 	return ETerrainDebugCollisionState::Missing;
 }
 
-FColor UTerrainDebugComponent::GetChunkCollisionColor(const FTerrainDebugChunkData& ChunkData) const
+FColor UPWGTerrainDebugComponent::GetChunkCollisionColor(const FTerrainDebugChunkData& ChunkData) const
 {
 	switch (GetChunkCollisionState(ChunkData))
 	{
@@ -895,7 +895,7 @@ FColor UTerrainDebugComponent::GetChunkCollisionColor(const FTerrainDebugChunkDa
 	}
 }
 
-FString UTerrainDebugComponent::GetChunkCollisionStateText(const FTerrainDebugChunkData& ChunkData) const
+FString UPWGTerrainDebugComponent::GetChunkCollisionStateText(const FTerrainDebugChunkData& ChunkData) const
 {
 	switch (GetChunkCollisionState(ChunkData))
 	{
@@ -916,7 +916,7 @@ FString UTerrainDebugComponent::GetChunkCollisionStateText(const FTerrainDebugCh
 	}
 }
 
-bool UTerrainDebugComponent::TryGetMouseInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const
+bool UPWGTerrainDebugComponent::TryGetMouseInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const
 {
 	OutLocation = FVector2D::ZeroVector;
 	OutSelectionMethod.Reset();
@@ -963,7 +963,7 @@ bool UTerrainDebugComponent::TryGetMouseInspectionLocation(FVector2D& OutLocatio
 
 	if (World->LineTraceSingleByChannel(HitResult, RayOrigin, TraceEnd, ECC_Visibility, QueryParams))
 	{
-		const ATerrainChunk* Chunk = Cast<ATerrainChunk>(HitResult.GetActor());
+		const APWGTerrainChunk* Chunk = Cast<APWGTerrainChunk>(HitResult.GetActor());
 
 		if (IsValid(Chunk) && Chunk->GetOwner() == TerrainManager.Get())
 		{
@@ -999,7 +999,7 @@ bool UTerrainDebugComponent::TryGetMouseInspectionLocation(FVector2D& OutLocatio
 	return true;
 }
 
-bool UTerrainDebugComponent::TryGetInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const
+bool UPWGTerrainDebugComponent::TryGetInspectionLocation(FVector2D& OutLocation, FString& OutSelectionMethod) const
 {
 	OutLocation = FVector2D::ZeroVector;
 	OutSelectionMethod.Reset();
@@ -1026,12 +1026,12 @@ bool UTerrainDebugComponent::TryGetInspectionLocation(FVector2D& OutLocation, FS
 	}
 }
 
-bool UTerrainDebugComponent::TryGetInspectionSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData, bool& bOutProcedural) const
+bool UPWGTerrainDebugComponent::TryGetInspectionSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData, bool& bOutProcedural) const
 {
 	OutSurfaceData = FTerrainSurfaceData();
 	bOutProcedural = false;
 
-	const ATerrainManager* Manager = TerrainManager.Get();
+	const APWGTerrainManager* Manager = TerrainManager.Get();
 
 	if (!IsValid(Manager))
 	{
@@ -1058,7 +1058,7 @@ bool UTerrainDebugComponent::TryGetInspectionSurfaceData(const FVector2D& WorldL
 	return false;
 }
 
-void UTerrainDebugComponent::DrawInspectionGeometry(const FTerrainSurfaceData& SurfaceData) const
+void UPWGTerrainDebugComponent::DrawInspectionGeometry(const FTerrainSurfaceData& SurfaceData) const
 {
 #if ENABLE_DRAW_DEBUG
 
@@ -1113,7 +1113,7 @@ void UTerrainDebugComponent::DrawInspectionGeometry(const FTerrainSurfaceData& S
 #endif
 }
 
-void UTerrainDebugComponent::ShowInspectionMessage(const FString& Message) const
+void UPWGTerrainDebugComponent::ShowInspectionMessage(const FString& Message) const
 {
 #if !UE_BUILD_SHIPPING
 
@@ -1133,7 +1133,7 @@ void UTerrainDebugComponent::ShowInspectionMessage(const FString& Message) const
 #endif
 }
 
-void UTerrainDebugComponent::DrawInspectionInformation(const FTerrainSurfaceData& SurfaceData, bool bProcedural, const FString& SelectionMethod) const
+void UPWGTerrainDebugComponent::DrawInspectionInformation(const FTerrainSurfaceData& SurfaceData, bool bProcedural, const FString& SelectionMethod) const
 {
 	FString Message = TEXT("TERRAIN SURFACE INSPECTOR\n");
 
@@ -1184,7 +1184,7 @@ void UTerrainDebugComponent::DrawInspectionInformation(const FTerrainSurfaceData
 	ShowInspectionMessage(Message);
 }
 
-void UTerrainDebugComponent::ClearInspectorScreenMessage() const
+void UPWGTerrainDebugComponent::ClearInspectorScreenMessage() const
 {
 #if !UE_BUILD_SHIPPING
 
@@ -1196,7 +1196,7 @@ void UTerrainDebugComponent::ClearInspectorScreenMessage() const
 #endif
 }
 
-void UTerrainDebugComponent::DrawSurfaceInspector() const
+void UPWGTerrainDebugComponent::DrawSurfaceInspector() const
 {
 	if (!DebugSettings.bShowSurfaceInspector)
 	{

@@ -16,16 +16,16 @@
 
 
 class UProceduralMeshComponent;
-class UTerrainPalette;
+class UPWGTerrainPalette;
 
 UCLASS()
-class PROCEDURALWORLDGENERATION_API ATerrainChunk : public AActor
+class PROCEDURALWORLDGENERATION_API APWGTerrainChunk : public AActor
 {
 	GENERATED_BODY()
 	
 public:	
 
-	ATerrainChunk();
+	APWGTerrainChunk();
 	
 	void SetChunkParameters(const FChunkGenerationParameters& InParameters);
 	void SetCollisionRequired(bool bRequired);
@@ -60,7 +60,7 @@ public:
 	bool TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
 	bool TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const;
 	
-	void SetGenerationScheduler(const TSharedPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe>& InScheduler) {GenerationScheduler = InScheduler;}
+	void SetGenerationScheduler(const TSharedPtr<FPWGTerrainGenerationScheduler, ESPMode::ThreadSafe>& InScheduler) {GenerationScheduler = InScheduler;}
 	
 	void SetChunkCoordinate(const FIntPoint& InChunkCoordinate) {ChunkCoordinate = InChunkCoordinate;}
 
@@ -146,11 +146,11 @@ private:
 	ETerrainRequestOutcome OnCollisionDataReceived(const FTerrainMeshData& MeshData);
 
 	
-	TWeakPtr<FTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
+	TWeakPtr<FPWGTerrainGenerationScheduler, ESPMode::ThreadSafe> GenerationScheduler;
 	
-	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD = INDEX_NONE);
+	bool QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(APWGTerrainChunk&, uint64, FPWGTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD = INDEX_NONE);
 
-	static void QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<ETerrainRequestOutcome(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
+	static void QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<APWGTerrainChunk> WeakChunk, uint64 RequestID, TFunction<ETerrainRequestOutcome(APWGTerrainChunk&)> ApplyResult, FPWGTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext);
 
 	static FTerrainMeshMemoryData GetProceduralMeshMemory(UProceduralMeshComponent* MeshComponent);
 

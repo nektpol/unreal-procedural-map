@@ -19,7 +19,7 @@
 #include "Engine/World.h"
 
 
-ATerrainChunk::ATerrainChunk()
+APWGTerrainChunk::APWGTerrainChunk()
 {
 	PrimaryActorTick.bCanEverTick = false;
 
@@ -50,7 +50,7 @@ ATerrainChunk::ATerrainChunk()
 	CollisionMesh->bUseComplexAsSimpleCollision = true;
 }
 
-void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGenerationParameters)
+void APWGTerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGenerationParameters)
 {
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
 
@@ -75,7 +75,7 @@ void ATerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGener
 	bCollisionMeshGenerated = false;
 }
 
-void ATerrainChunk::GenerateChunk()
+void APWGTerrainChunk::GenerateChunk()
 {
 	if (!IsValid(TerrainMesh))
 	{
@@ -137,18 +137,18 @@ void ATerrainChunk::GenerateChunk()
 		break;
 
 	default:
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::GenerateChunk - Invalid draw type"));
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::GenerateChunk - Invalid draw type"));
 
 		break;
 	}
 }
 
-void ATerrainChunk::GenerateNoiseMap()
+void APWGTerrainChunk::GenerateNoiseMap()
 {
 	NoiseMap = FNoiseMap::GenerateNoiseMap(GenerationParameters.MapChunkSize, GenerationParameters.MapChunkSize, GenerationParameters.NoiseGenerationParameters);
 }
 
-void ATerrainChunk::ResetChunk()
+void APWGTerrainChunk::ResetChunk()
 {
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
 
@@ -218,18 +218,18 @@ void ATerrainChunk::ResetChunk()
 	}
 }
 
-void ATerrainChunk::ApplyColoredTextureToMesh()
+void APWGTerrainChunk::ApplyColoredTextureToMesh()
 {
 	if (!IsValid(GenerationParameters.TerrainPalette) || GenerationParameters.TerrainPalette->TerrainTypes.IsEmpty())
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::ApplyColoredTextureToMesh - Invalid terrain palette"));
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::ApplyColoredTextureToMesh - Invalid terrain palette"));
 
 		return;
 	}
 
 	if (!IsValid(TerrainMaterialInstance))
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::ApplyColoredTextureToMesh - Invalid terrain material instance"));
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::ApplyColoredTextureToMesh - Invalid terrain material instance"));
 
 		return;
 	}
@@ -242,14 +242,14 @@ void ATerrainChunk::ApplyColoredTextureToMesh()
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
 
-		TerrainTexture = UNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(
+		TerrainTexture = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(
 			NoiseMap,
 			GenerationParameters.TerrainPalette);
 	}
 
 	if (!IsValid(TerrainTexture))
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("ATerrainChunk::ApplyColoredTextureToMesh - Invalid terrain texture"));
+		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::ApplyColoredTextureToMesh - Invalid terrain texture"));
 
 		return;
 	}
@@ -264,7 +264,7 @@ void ATerrainChunk::ApplyColoredTextureToMesh()
 	}
 }
 
-void ATerrainChunk::InitializeMaterials()
+void APWGTerrainChunk::InitializeMaterials()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkMaterialInitialization);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkMaterialInitialization, ChunkCoordinate, CurrentLOD, 0);
@@ -288,7 +288,7 @@ void ATerrainChunk::InitializeMaterials()
 	}
 }
 
-bool ATerrainChunk::EnsureNoiseMap()
+bool APWGTerrainChunk::EnsureNoiseMap()
 {
 	if (NoiseMap.IsValid() && NoiseMap.GetWidth() == GenerationParameters.MapChunkSize && NoiseMap.GetHeight() == GenerationParameters.MapChunkSize)
 	{
@@ -300,7 +300,7 @@ bool ATerrainChunk::EnsureNoiseMap()
 	return false;
 }
 
-void ATerrainChunk::GeneratePlane()
+void APWGTerrainChunk::GeneratePlane()
 {
 	if (!IsValid(TerrainMesh))
 	{
@@ -350,7 +350,7 @@ void ATerrainChunk::GeneratePlane()
 		false);
 }
 
-FBox2D ATerrainChunk::GetChunkBounds() const
+FBox2D APWGTerrainChunk::GetChunkBounds() const
 {
 	const FVector2D Center(GetActorLocation().X, GetActorLocation().Y);
 	const double HalfSize = GenerationParameters.GetChunkWorldSize() * 0.5;
@@ -359,12 +359,12 @@ FBox2D ATerrainChunk::GetChunkBounds() const
 	return FBox2D(Center - Extent, Center + Extent);
 }
 
-double ATerrainChunk::GetSquaredDistanceToChunk(const FVector2D& Position) const
+double APWGTerrainChunk::GetSquaredDistanceToChunk(const FVector2D& Position) const
 {
 	return GetChunkBounds().ComputeSquaredDistanceToPoint(Position);
 }
 
-void ATerrainChunk::SetChunkVisible(bool bVisible)
+void APWGTerrainChunk::SetChunkVisible(bool bVisible)
 {
 	if (!IsValid(TerrainMesh))
 	{
@@ -394,12 +394,12 @@ void ATerrainChunk::SetChunkVisible(bool bVisible)
 	}
 }
 
-bool ATerrainChunk::IsChunkVisible() const
+bool APWGTerrainChunk::IsChunkVisible() const
 {
 	return TerrainMesh->IsVisible();
 }
 
-void ATerrainChunk::SetLOD(int32 NewLOD)
+void APWGTerrainChunk::SetLOD(int32 NewLOD)
 {
 	const int32 ValidLOD = NewLOD == INDEX_NONE
 		? INDEX_NONE
@@ -435,12 +435,12 @@ void ATerrainChunk::SetLOD(int32 NewLOD)
 	RequestMeshData();
 }
 
-bool ATerrainChunk::IsNoiseReady() const
+bool APWGTerrainChunk::IsNoiseReady() const
 {
 	return NoiseMap.IsValid();
 }
 
-bool ATerrainChunk::IsVisualReady() const
+bool APWGTerrainChunk::IsVisualReady() const
 {
 	if (!IsValid(TerrainMesh))
 	{
@@ -450,7 +450,7 @@ bool ATerrainChunk::IsVisualReady() const
 	return IsNoiseReady() && TerrainMesh->GetNumSections() > 0;
 }
 
-bool ATerrainChunk::IsCollisionReady() const
+bool APWGTerrainChunk::IsCollisionReady() const
 {
 	if (!IsValid(CollisionMesh))
 	{
@@ -460,7 +460,7 @@ bool ATerrainChunk::IsCollisionReady() const
 	return bCollisionMeshGenerated && CollisionMesh->GetCollisionEnabled() == ECollisionEnabled::QueryAndPhysics;
 }
 
-bool ATerrainChunk::IsReady(ETerrainReadinessType ReadinessType) const
+bool APWGTerrainChunk::IsReady(ETerrainReadinessType ReadinessType) const
 {
 	switch (ReadinessType)
 	{
@@ -481,11 +481,11 @@ bool ATerrainChunk::IsReady(ETerrainReadinessType ReadinessType) const
 	}
 }
 
-bool ATerrainChunk::TryWorldToSampleCoordinate(const FVector2D& WorldLocation, FVector2D& OutSampleCoordinate) const
+bool APWGTerrainChunk::TryWorldToSampleCoordinate(const FVector2D& WorldLocation, FVector2D& OutSampleCoordinate) const
 {
 	const FVector2D ChunkCenter(GetActorLocation().X, GetActorLocation().Y);
 
-	return FTerrainCoordinateUtility::TryWorldToSampleCoordinate(
+	return FPWGTerrainCoordinateUtility::TryWorldToSampleCoordinate(
 		WorldLocation,
 		ChunkCenter,
 		GenerationParameters.GetScaledCellSize(),
@@ -493,11 +493,11 @@ bool ATerrainChunk::TryWorldToSampleCoordinate(const FVector2D& WorldLocation, F
 		OutSampleCoordinate);
 }
 
-bool ATerrainChunk::TrySampleToWorldCoordinate(const FVector2D& SampleCoordinate, FVector2D& OutWorldLocation) const
+bool APWGTerrainChunk::TrySampleToWorldCoordinate(const FVector2D& SampleCoordinate, FVector2D& OutWorldLocation) const
 {
 	const FVector2D ChunkCenter(GetActorLocation().X, GetActorLocation().Y);
 
-	return FTerrainCoordinateUtility::TrySampleToWorldCoordinate(
+	return FPWGTerrainCoordinateUtility::TrySampleToWorldCoordinate(
 		SampleCoordinate,
 		ChunkCenter,
 		GenerationParameters.GetScaledCellSize(),
@@ -505,7 +505,7 @@ bool ATerrainChunk::TrySampleToWorldCoordinate(const FVector2D& SampleCoordinate
 		OutWorldLocation);
 }
 
-bool ATerrainChunk::TryGetNoiseValueAtLocation(const FVector2D& WorldLocation, float& OutNoiseValue) const
+bool APWGTerrainChunk::TryGetNoiseValueAtLocation(const FVector2D& WorldLocation, float& OutNoiseValue) const
 {
 	OutNoiseValue = 0.f;
 
@@ -524,7 +524,7 @@ bool ATerrainChunk::TryGetNoiseValueAtLocation(const FVector2D& WorldLocation, f
 	return NoiseMap.TrySampleValue(SampleCoordinate.X, SampleCoordinate.Y, OutNoiseValue);
 }
 
-bool ATerrainChunk::TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation, float& OutHeight) const
+bool APWGTerrainChunk::TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation, float& OutHeight) const
 {
 	OutHeight = 0.f;
 
@@ -542,7 +542,7 @@ bool ATerrainChunk::TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation
 
 	float LocalHeight = 0.f;
 
-	if (!FTerrainHeightEvaluator::TrySampleHeight(
+	if (!FPWGTerrainHeightEvaluator::TrySampleHeight(
 		NoiseMap,
 		SampleCoordinate.X,
 		SampleCoordinate.Y,
@@ -558,7 +558,7 @@ bool ATerrainChunk::TryGetTerrainHeightAtLocation(const FVector2D& WorldLocation
 	return true;
 }
 
-void ATerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
+void APWGTerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkEndPlay);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkEndPlay, ChunkCoordinate, CurrentLOD, 0);
@@ -570,7 +570,7 @@ void ATerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void ATerrainChunk::RequestNoiseMap()
+void APWGTerrainChunk::RequestNoiseMap()
 {
 	if (bNoiseMapRequested)
 	{
@@ -579,11 +579,11 @@ void ATerrainChunk::RequestNoiseMap()
 
 	bNoiseMapRequested = QueueGenerationTask(
 		ETerrainGenerationTaskType::Noise,
-		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
+		[](APWGTerrainChunk& Chunk, uint64 RequestID, FPWGTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
-			const TWeakObjectPtr<ATerrainChunk> WeakThis(&Chunk);
+			const TWeakObjectPtr<APWGTerrainChunk> WeakThis(&Chunk);
 
-			FTerrainGenerationTask::RequestTrackedNoiseMap(
+			FPWGTerrainGenerationTask::RequestTrackedNoiseMap(
 				Chunk.GenerationParameters.MapChunkSize,
 				Chunk.GenerationParameters.MapChunkSize,
 				Chunk.GenerationParameters.NoiseGenerationParameters,
@@ -593,7 +593,7 @@ void ATerrainChunk::RequestNoiseMap()
 						ETerrainGenerationTaskType::Noise,
 						WeakThis,
 						RequestID,
-						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
+						[Payload = MoveTemp(Payload)](APWGTerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
 							const ETerrainRequestOutcome Outcome = TargetChunk.OnNoiseMapReceived(Payload->TakeData());
 
@@ -608,7 +608,7 @@ void ATerrainChunk::RequestNoiseMap()
 		});
 }
 
-ETerrainRequestOutcome ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
+ETerrainRequestOutcome APWGTerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
 {
 	bNoiseMapRequested = false;
 
@@ -629,7 +629,7 @@ ETerrainRequestOutcome ATerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap)
 	return ETerrainRequestOutcome::Applied;
 }
 
-void ATerrainChunk::RequestMeshData()
+void APWGTerrainChunk::RequestMeshData()
 {
 	if (RequestedLOD != INDEX_NONE || DesiredLOD == INDEX_NONE || CurrentLOD == DesiredLOD || !NoiseMap.IsValid())
 	{
@@ -640,7 +640,7 @@ void ATerrainChunk::RequestMeshData()
 
 	const bool bQueued = QueueGenerationTask(
 		ETerrainGenerationTaskType::Mesh,
-		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
+		[](APWGTerrainChunk& Chunk, uint64 RequestID, FPWGTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
 			if (Chunk.DesiredLOD == INDEX_NONE || Chunk.CurrentLOD == Chunk.DesiredLOD)
 			{
@@ -651,13 +651,13 @@ void ATerrainChunk::RequestMeshData()
 				return;
 			}
 
-			const TWeakObjectPtr<ATerrainChunk> WeakThis(&Chunk);
+			const TWeakObjectPtr<APWGTerrainChunk> WeakThis(&Chunk);
 
 			Chunk.RequestedLOD = Chunk.DesiredLOD;
 
 			ProfilingContext.LOD = Chunk.RequestedLOD;
 
-			FTerrainGenerationTask::RequestTrackedMeshData(
+			FPWGTerrainGenerationTask::RequestTrackedMeshData(
 				Chunk.NoiseMap,
 				Chunk.GenerationParameters.GetScaledCellSize(),
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
@@ -669,7 +669,7 @@ void ATerrainChunk::RequestMeshData()
 						ETerrainGenerationTaskType::Mesh,
 						WeakThis,
 						RequestID,
-						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
+						[Payload = MoveTemp(Payload)](APWGTerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
 							const ETerrainRequestOutcome Outcome = TargetChunk.OnMeshDataReceived(Payload->GetData());
 
@@ -691,7 +691,7 @@ void ATerrainChunk::RequestMeshData()
 	}
 }
 
-ETerrainRequestOutcome ATerrainChunk::OnMeshDataReceived(const FTerrainMeshData& MeshData)
+ETerrainRequestOutcome APWGTerrainChunk::OnMeshDataReceived(const FTerrainMeshData& MeshData)
 {
 	const int32 CompletedLOD = RequestedLOD;
 	RequestedLOD = INDEX_NONE;
@@ -735,7 +735,7 @@ ETerrainRequestOutcome ATerrainChunk::OnMeshDataReceived(const FTerrainMeshData&
 	return ETerrainRequestOutcome::Applied;
 }
 
-void ATerrainChunk::SetCollisionRequired(bool bRequired)
+void APWGTerrainChunk::SetCollisionRequired(bool bRequired)
 {
 	const bool bNewCollisionRequired = bRequired && GenerationParameters.bGenerateCollision;
 
@@ -771,7 +771,7 @@ void ATerrainChunk::SetCollisionRequired(bool bRequired)
 	RequestCollisionData();
 }
 
-void ATerrainChunk::RequestCollisionData()
+void APWGTerrainChunk::RequestCollisionData()
 {
 	if (!bCollisionRequired || bCollisionDataRequested || bCollisionMeshGenerated || !NoiseMap.IsValid())
 	{
@@ -780,7 +780,7 @@ void ATerrainChunk::RequestCollisionData()
 
 	bCollisionDataRequested = QueueGenerationTask(
 		ETerrainGenerationTaskType::Collision,
-		[](ATerrainChunk& Chunk, uint64 RequestID, FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
+		[](APWGTerrainChunk& Chunk, uint64 RequestID, FPWGTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
 			if (!Chunk.bCollisionRequired)
 			{
@@ -791,11 +791,11 @@ void ATerrainChunk::RequestCollisionData()
 				return;
 			}
 
-			const TWeakObjectPtr<ATerrainChunk> WeakThis(&Chunk);
+			const TWeakObjectPtr<APWGTerrainChunk> WeakThis(&Chunk);
 
 			ProfilingContext.LOD = Chunk.GenerationParameters.CollisionLOD;
 
-			FTerrainGenerationTask::RequestTrackedMeshData(
+			FPWGTerrainGenerationTask::RequestTrackedMeshData(
 				Chunk.NoiseMap,
 				Chunk.GenerationParameters.GetScaledCellSize(),
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
@@ -807,7 +807,7 @@ void ATerrainChunk::RequestCollisionData()
 						ETerrainGenerationTaskType::Collision,
 						WeakThis,
 						RequestID,
-						[Payload = MoveTemp(Payload)](ATerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
+						[Payload = MoveTemp(Payload)](APWGTerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
 							const ETerrainRequestOutcome Outcome = TargetChunk.OnCollisionDataReceived(Payload->GetData());
 
@@ -824,7 +824,7 @@ void ATerrainChunk::RequestCollisionData()
 		GenerationParameters.CollisionLOD);
 }
 
-ETerrainRequestOutcome ATerrainChunk::OnCollisionDataReceived(const FTerrainMeshData& MeshData)
+ETerrainRequestOutcome APWGTerrainChunk::OnCollisionDataReceived(const FTerrainMeshData& MeshData)
 {
 	bCollisionDataRequested = false;
 
@@ -872,7 +872,7 @@ ETerrainRequestOutcome ATerrainChunk::OnCollisionDataReceived(const FTerrainMesh
 	return ETerrainRequestOutcome::Applied;
 }
 
-void ATerrainChunk::InvalidateGenerationRequests()
+void APWGTerrainChunk::InvalidateGenerationRequests()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkRequestInvalidation);
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkRequestInvalidation, ChunkCoordinate, CurrentLOD, 0);
@@ -885,7 +885,7 @@ void ATerrainChunk::InvalidateGenerationRequests()
 	RequestedLOD = INDEX_NONE;
 }
 
-bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(ATerrainChunk&, uint64, FTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD)
+bool APWGTerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFunction<void(APWGTerrainChunk&, uint64, FPWGTerrainGenerationScheduler::FCompletion, FTerrainProfilingContext)> StartTask, int32 LOD)
 {
 	const auto Scheduler = GenerationScheduler.Pin();
 
@@ -895,20 +895,20 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 	}
 
 	const uint64 RequestID = GenerationID;
-	const TWeakObjectPtr<ATerrainChunk> WeakThis(this);
+	const TWeakObjectPtr<APWGTerrainChunk> WeakThis(this);
 
 	Scheduler->Enqueue(
 		Type,
 		ChunkCoordinate,
 		[WeakThis, RequestID]()
 		{
-			const ATerrainChunk* Chunk = WeakThis.Get();
+			const APWGTerrainChunk* Chunk = WeakThis.Get();
 
 			return IsValid(Chunk) && Chunk->GenerationID == RequestID;
 		},
-		[WeakThis, RequestID, StartTask = MoveTemp(StartTask)](FTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
+		[WeakThis, RequestID, StartTask = MoveTemp(StartTask)](FPWGTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
-			ATerrainChunk* Chunk = WeakThis.Get();
+			APWGTerrainChunk* Chunk = WeakThis.Get();
 
 			if (!IsValid(Chunk) || Chunk->GenerationID != RequestID)
 			{
@@ -923,11 +923,11 @@ bool ATerrainChunk::QueueGenerationTask(ETerrainGenerationTaskType Type, TFuncti
 	return true;
 }
 
-void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<ATerrainChunk> WeakChunk, uint64 RequestID, TFunction<ETerrainRequestOutcome(ATerrainChunk&)> ApplyResult, FTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
+void APWGTerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Type, TWeakObjectPtr<APWGTerrainChunk> WeakChunk, uint64 RequestID, TFunction<ETerrainRequestOutcome(APWGTerrainChunk&)> ApplyResult, FPWGTerrainGenerationScheduler::FCompletion Completion, const FTerrainProfilingContext& ProfilingContext)
 {
 	check(IsInGameThread());
 
-	ATerrainChunk* Chunk = WeakChunk.Get();
+	APWGTerrainChunk* Chunk = WeakChunk.Get();
 
 	if (!IsValid(Chunk) || Chunk->GenerationID != RequestID)
 	{
@@ -950,13 +950,13 @@ void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Ty
 		Chunk->GetChunkCoordinate(),
 		[WeakChunk, RequestID]()
 		{
-			const ATerrainChunk* TargetChunk = WeakChunk.Get();
+			const APWGTerrainChunk* TargetChunk = WeakChunk.Get();
 
 			return IsValid(TargetChunk) && TargetChunk->GenerationID == RequestID;
 		},
 		[WeakChunk, RequestID, ApplyResult = MoveTemp(ApplyResult)]() -> ETerrainRequestOutcome
 		{
-			ATerrainChunk* TargetChunk = WeakChunk.Get();
+			APWGTerrainChunk* TargetChunk = WeakChunk.Get();
 
 			if (!IsValid(TargetChunk) || TargetChunk->GenerationID != RequestID)
 			{
@@ -968,7 +968,7 @@ void ATerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType Ty
 		MoveTemp(Completion), ProfilingContext);
 }
 
-FTerrainMeshMemoryData ATerrainChunk::GetProceduralMeshMemory(UProceduralMeshComponent* MeshComponent)
+FTerrainMeshMemoryData APWGTerrainChunk::GetProceduralMeshMemory(UProceduralMeshComponent* MeshComponent)
 {
 	check(IsInGameThread());
 
@@ -1004,7 +1004,7 @@ FTerrainMeshMemoryData ATerrainChunk::GetProceduralMeshMemory(UProceduralMeshCom
 	return Result;
 }
 
-void ATerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryData) const
+void APWGTerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryData) const
 {
 	check(IsInGameThread());
 
@@ -1054,7 +1054,7 @@ void ATerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryData)
 	}
 }
 
-void ATerrainChunk::BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryData) const
+void APWGTerrainChunk::BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryData) const
 {
 	check(IsInGameThread());
 
@@ -1073,7 +1073,7 @@ void ATerrainChunk::BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryData) 
 	CollectTextureMemory(OutMemoryData);
 }
 
-bool ATerrainChunk::TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation, FVector& OutNormal) const
+bool APWGTerrainChunk::TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation, FVector& OutNormal) const
 {
 	OutNormal = FVector::UpVector;
 
@@ -1089,7 +1089,7 @@ bool ATerrainChunk::TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation
 		return false;
 	}
 
-	return FTerrainHeightEvaluator::TrySampleNormal(
+	return FPWGTerrainHeightEvaluator::TrySampleNormal(
 		NoiseMap,
 		SampleCoordinate.X,
 		SampleCoordinate.Y,
@@ -1099,7 +1099,7 @@ bool ATerrainChunk::TryGetTerrainNormalAtLocation(const FVector2D& WorldLocation
 		OutNormal);
 }
 
-bool ATerrainChunk::TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocation, float& OutSlopeDegrees) const
+bool APWGTerrainChunk::TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocation, float& OutSlopeDegrees) const
 {
 	OutSlopeDegrees = 0.f;
 
@@ -1110,12 +1110,12 @@ bool ATerrainChunk::TryGetTerrainSlopeAtLocation(const FVector2D& WorldLocation,
 		return false;
 	}
 
-	OutSlopeDegrees = FTerrainHeightEvaluator::CalculateSlopeDegrees(Normal);
+	OutSlopeDegrees = FPWGTerrainHeightEvaluator::CalculateSlopeDegrees(Normal);
 
 	return true;
 }
 
-bool ATerrainChunk::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
+bool APWGTerrainChunk::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
 {
 	OutSurfaceData = FTerrainSurfaceData();
 
@@ -1146,7 +1146,7 @@ bool ATerrainChunk::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTe
 		return false;
 	}
 
-	if (!FTerrainHeightEvaluator::TrySampleHeight(
+	if (!FPWGTerrainHeightEvaluator::TrySampleHeight(
 		NoiseMap,
 		SampleCoordinate.X,
 		SampleCoordinate.Y,
@@ -1157,7 +1157,7 @@ bool ATerrainChunk::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTe
 		return false;
 	}
 
-	if (!FTerrainHeightEvaluator::TrySampleNormal(
+	if (!FPWGTerrainHeightEvaluator::TrySampleNormal(
 		NoiseMap,
 		SampleCoordinate.X,
 		SampleCoordinate.Y,
@@ -1186,12 +1186,12 @@ bool ATerrainChunk::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTe
 
 	OutSurfaceData.Normal = Normal;
 
-	OutSurfaceData.SlopeDegrees = FTerrainHeightEvaluator::CalculateSlopeDegrees(Normal);
-	OutSurfaceData.SlopePercentage = FTerrainHeightEvaluator::CalculateSlopePercentage(Normal);
+	OutSurfaceData.SlopeDegrees = FPWGTerrainHeightEvaluator::CalculateSlopeDegrees(Normal);
+	OutSurfaceData.SlopePercentage = FPWGTerrainHeightEvaluator::CalculateSlopePercentage(Normal);
 
 	if (IsValid(GenerationParameters.TerrainPalette))
 	{
-		OutSurfaceData.bHasTerrainType = FTerrainTypeEvaluator::TryEvaluateTerrainType(
+		OutSurfaceData.bHasTerrainType = FPWGTerrainTypeEvaluator::TryEvaluateTerrainType(
 			NoiseValue,
 			GenerationParameters.TerrainPalette->TerrainTypes,
 			OutSurfaceData.TerrainType);
@@ -1200,7 +1200,7 @@ bool ATerrainChunk::TryGetTerrainSurfaceData(const FVector2D& WorldLocation, FTe
 	return true;
 }
 
-bool ATerrainChunk::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const
+bool APWGTerrainChunk::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, FTerrainType& OutTerrainType) const
 {
 	OutTerrainType = FTerrainType();
 
@@ -1216,13 +1216,13 @@ bool ATerrainChunk::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocation, 
 		return false;
 	}
 
-	return FTerrainTypeEvaluator::TryEvaluateTerrainType(
+	return FPWGTerrainTypeEvaluator::TryEvaluateTerrainType(
 		NoiseValue,
 		GenerationParameters.TerrainPalette->TerrainTypes,
 		OutTerrainType);
 }
 
-void ATerrainChunk::SetDebugTint(const FLinearColor& Color, float Strength)
+void APWGTerrainChunk::SetDebugTint(const FLinearColor& Color, float Strength)
 {
 	if (!IsValid(TerrainMesh))
 	{
@@ -1244,7 +1244,7 @@ void ATerrainChunk::SetDebugTint(const FLinearColor& Color, float Strength)
 	MaterialInstance->SetScalarParameterValue(TEXT("DebugTintStrength"), ValidStrength);
 }
 
-void ATerrainChunk::ClearDebugTint()
+void APWGTerrainChunk::ClearDebugTint()
 {
 	SetDebugTint(FLinearColor::White, 0.f);
 
@@ -1259,7 +1259,7 @@ void ATerrainChunk::ClearDebugTint()
 	}
 }
 
-FTerrainProfilerPtr ATerrainChunk::GetTerrainProfiler() const
+FTerrainProfilerPtr APWGTerrainChunk::GetTerrainProfiler() const
 {
 	check(IsInGameThread());
 
@@ -1270,7 +1270,7 @@ FTerrainProfilerPtr ATerrainChunk::GetTerrainProfiler() const
 		: FTerrainProfilerPtr();
 }
 
-void ATerrainChunk::ApplyEditorTransactionPolicy()
+void APWGTerrainChunk::ApplyEditorTransactionPolicy()
 {
 #if WITH_EDITOR
 	const UWorld* World = GetWorld();

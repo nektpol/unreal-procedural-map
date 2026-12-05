@@ -3,21 +3,21 @@
 #include "Terrain/Surface/PWGTerrainHeightEvaluator.h"
 #include "NoiseMap/PWGNoiseMap.h"
 
-float FTerrainHeightEvaluator::EvaluateHeight(float NoiseValue, float HeightMultiplier, const FRichCurve& HeightCurve)
+float FPWGTerrainHeightEvaluator::EvaluateHeight(float NoiseValue, float HeightMultiplier, const FRichCurve& HeightCurve)
 {
 	const float CurveValue = HeightCurve.Eval(NoiseValue, 1.f);
 
 	return NoiseValue * HeightMultiplier * CurveValue;
 }
 
-float FTerrainHeightEvaluator::EvaluateSampleHeight(const FNoiseMap& NoiseMap, int32 X, int32 Y, float HeightMultiplier, const FRichCurve& HeightCurve)
+float FPWGTerrainHeightEvaluator::EvaluateSampleHeight(const FNoiseMap& NoiseMap, int32 X, int32 Y, float HeightMultiplier, const FRichCurve& HeightCurve)
 {
 	const float NoiseValue = NoiseMap.Value(X, Y);
 
 	return EvaluateHeight(NoiseValue, HeightMultiplier, HeightCurve);
 }
 
-bool FTerrainHeightEvaluator::TrySampleHeight(const FNoiseMap& NoiseMap, double X, double Y, float HeightMultiplier, const FRichCurve& HeightCurve, float& OutHeight)
+bool FPWGTerrainHeightEvaluator::TrySampleHeight(const FNoiseMap& NoiseMap, double X, double Y, float HeightMultiplier, const FRichCurve& HeightCurve, float& OutHeight)
 {
 	OutHeight = 0.f;
 
@@ -55,7 +55,7 @@ bool FTerrainHeightEvaluator::TrySampleHeight(const FNoiseMap& NoiseMap, double 
 	return true;
 }
 
-FVector FTerrainHeightEvaluator::EvaluateSampleNormal(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve)
+FVector FPWGTerrainHeightEvaluator::EvaluateSampleNormal(const FNoiseMap& NoiseMap, int32 X, int32 Y, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve)
 {
 	const float Left = EvaluateSampleHeight(NoiseMap, X - 1, Y, HeightMultiplier, HeightCurve);
 	const float Right = EvaluateSampleHeight(NoiseMap, X + 1, Y, HeightMultiplier, HeightCurve);
@@ -71,7 +71,7 @@ FVector FTerrainHeightEvaluator::EvaluateSampleNormal(const FNoiseMap& NoiseMap,
 	return FVector(-SlopeX, -SlopeY, 1.0).GetSafeNormal();
 }
 
-bool FTerrainHeightEvaluator::TrySampleNormal(const FNoiseMap& NoiseMap, double X, double Y, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, FVector& OutNormal)
+bool FPWGTerrainHeightEvaluator::TrySampleNormal(const FNoiseMap& NoiseMap, double X, double Y, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, FVector& OutNormal)
 {
 	OutNormal = FVector::UpVector;
 
@@ -113,7 +113,7 @@ bool FTerrainHeightEvaluator::TrySampleNormal(const FNoiseMap& NoiseMap, double 
 	return true;
 }
 
-float FTerrainHeightEvaluator::CalculateSlopeDegrees(const FVector& Normal)
+float FPWGTerrainHeightEvaluator::CalculateSlopeDegrees(const FVector& Normal)
 {
 	const FVector SafeNormal = Normal.GetSafeNormal();
 
@@ -125,7 +125,7 @@ float FTerrainHeightEvaluator::CalculateSlopeDegrees(const FVector& Normal)
 	return static_cast<float>(FMath::RadiansToDegrees(FMath::Acos(Dot)));
 }
 
-float FTerrainHeightEvaluator::CalculateSlopePercentage(const FVector& Normal)
+float FPWGTerrainHeightEvaluator::CalculateSlopePercentage(const FVector& Normal)
 {
 	const FVector SafeNormal = Normal.GetSafeNormal();
 

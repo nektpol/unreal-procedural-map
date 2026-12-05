@@ -182,7 +182,7 @@ bool FPWGMonitorSession::StartSession(EPWGMonitorRecordingMode Mode)
 		return false;
 	}
 
-	ATerrainManager* Manager = SelectedManager->Manager.Get();
+	APWGTerrainManager* Manager = SelectedManager->Manager.Get();
 	InvalidateSnapshot();
 	CompletedRecording.Reset();
 	TimelineHistory.Reset();
@@ -374,9 +374,9 @@ bool FPWGMonitorSession::RefreshAvailableManagers()
 
 	if (IsValid(World))
 	{
-		for (TActorIterator<ATerrainManager> It(World); It; ++It)
+		for (TActorIterator<APWGTerrainManager> It(World); It; ++It)
 		{
-			ATerrainManager* Manager = *It;
+			APWGTerrainManager* Manager = *It;
 
 			if (!IsValid(Manager) || Manager->IsActorBeingDestroyed())
 			{
@@ -486,7 +486,7 @@ void FPWGMonitorSession::RefreshSnapshot()
 	{
 		return;
 	}
-	const ATerrainManager* Manager = SelectedManager->Manager.Get();
+	const APWGTerrainManager* Manager = SelectedManager->Manager.Get();
 	if (RecordingRequestTracker.IsValid())
 	{
 		RecordingRequestTracker->BuildSnapshot(RequestSnapshot);
@@ -662,7 +662,7 @@ void FPWGMonitorSession::RefreshMemorySnapshot(bool bForce)
 		return;
 	}
 
-	const ATerrainManager* Manager = SelectedManager->Manager.Get();
+	const APWGTerrainManager* Manager = SelectedManager->Manager.Get();
 
 	if (!IsValid(Manager) || Manager->IsActorBeingDestroyed())
 	{
@@ -735,7 +735,7 @@ bool FPWGMonitorSession::IsSelectedManagerValid() const
 	{
 		return false;
 	}
-	const ATerrainManager* Manager = SelectedManager->Manager.Get();
+	const APWGTerrainManager* Manager = SelectedManager->Manager.Get();
 	return IsValid(Manager) && !Manager->IsActorBeingDestroyed() && Manager->GetWorld() == SelectedWorld->World.Get();
 }
 

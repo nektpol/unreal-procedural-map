@@ -83,7 +83,7 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(int32 MapWidth, int32 MapHeight, const FNo
 		return FNoiseMap();
 	}
 
-	const FTerrainNoiseSampler Sampler(NoiseMap.GenerationParameters);
+	const FPWGTerrainNoiseSampler Sampler(NoiseMap.GenerationParameters);
 
 	if (!Sampler.IsValid())
 	{
@@ -173,7 +173,7 @@ FNoiseMap FNoiseMap::GenerateSamplingWindow(int32 MapWidth, int32 MapHeight, con
 		return FNoiseMap();
 	}
 
-	const FTerrainNoiseSampler Sampler(NoiseMap.GenerationParameters);
+	const FPWGTerrainNoiseSampler Sampler(NoiseMap.GenerationParameters);
 
 	if (!Sampler.IsValid())
 	{
@@ -220,7 +220,7 @@ void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes)
 
 	TArray<FTerrainType> SortedTerrainTypes = TerrainTypes;
 
-	FTerrainTypeEvaluator::SortTerrainTypes(SortedTerrainTypes);
+	FPWGTerrainTypeEvaluator::SortTerrainTypes(SortedTerrainTypes);
 
 	if (SortedTerrainTypes.IsEmpty())
 	{
@@ -234,7 +234,7 @@ void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes)
 		{
 			const float NoiseValue = Value(X, Y);
 
-			const int32 TerrainTypeIndex = FTerrainTypeEvaluator::FindTerrainTypeIndex(NoiseValue, SortedTerrainTypes);
+			const int32 TerrainTypeIndex = FPWGTerrainTypeEvaluator::FindTerrainTypeIndex(NoiseValue, SortedTerrainTypes);
 
 			Colors[GetIndex(X, Y)] = SortedTerrainTypes.IsValidIndex(TerrainTypeIndex)
 				? SortedTerrainTypes[TerrainTypeIndex].Color

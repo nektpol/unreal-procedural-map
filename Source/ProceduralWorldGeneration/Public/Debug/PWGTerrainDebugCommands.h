@@ -7,7 +7,7 @@
 class IConsoleObject;
 struct FTerrainDebugSettings;
 
-class FTerrainDebugCommands
+class FPWGTerrainDebugCommands
 {
 public:
 	static void Register();

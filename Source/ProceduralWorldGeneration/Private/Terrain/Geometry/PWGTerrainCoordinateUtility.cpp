@@ -2,7 +2,7 @@
 
 #include "Terrain/Geometry/PWGTerrainCoordinateUtility.h"
 
-bool FTerrainCoordinateUtility::TryWorldToSampleCoordinate(const FVector2D& WorldLocation, const FVector2D& ChunkCenter, double CellSize, int32 MapSize, FVector2D& OutSampleCoordinate)
+bool FPWGTerrainCoordinateUtility::TryWorldToSampleCoordinate(const FVector2D& WorldLocation, const FVector2D& ChunkCenter, double CellSize, int32 MapSize, FVector2D& OutSampleCoordinate)
 {
 	OutSampleCoordinate = FVector2D::ZeroVector;
 
@@ -40,7 +40,7 @@ bool FTerrainCoordinateUtility::TryWorldToSampleCoordinate(const FVector2D& Worl
 	return true;
 }
 
-bool FTerrainCoordinateUtility::TrySampleToWorldCoordinate(const FVector2D& SampleCoordinate, const FVector2D& ChunkCenter, double CellSize, int32 MapSize, FVector2D& OutWorldLocation)
+bool FPWGTerrainCoordinateUtility::TrySampleToWorldCoordinate(const FVector2D& SampleCoordinate, const FVector2D& ChunkCenter, double CellSize, int32 MapSize, FVector2D& OutWorldLocation)
 {
 	OutWorldLocation = FVector2D::ZeroVector;
 

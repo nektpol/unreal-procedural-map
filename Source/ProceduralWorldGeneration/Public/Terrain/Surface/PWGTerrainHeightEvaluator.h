@@ -7,7 +7,7 @@
 
 struct FNoiseMap;
 
-class PROCEDURALWORLDGENERATION_API FTerrainHeightEvaluator
+class PROCEDURALWORLDGENERATION_API FPWGTerrainHeightEvaluator
 {
 public:
 	static float EvaluateHeight(float NoiseValue, float HeightMultiplier, const FRichCurve& HeightCurve);

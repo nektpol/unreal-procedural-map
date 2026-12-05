@@ -5,20 +5,20 @@
 #include "CoreMinimal.h"
 #include "Profiling/PWGTerrainProfiler.h"
 
-class PROCEDURALWORLDGENERATION_API FTerrainProfilingScope
+class PROCEDURALWORLDGENERATION_API FPWGTerrainProfilingScope
 {
 public:
-	FTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation);
+	FPWGTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation);
 
-	FTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation, const FIntPoint& InChunkCoordinate, int32 InLOD = INDEX_NONE, uint64 InRequestID = 0);
+	FPWGTerrainProfilingScope(const FTerrainProfilerPtr& InProfiler, ETerrainProfilingOperation InOperation, const FIntPoint& InChunkCoordinate, int32 InLOD = INDEX_NONE, uint64 InRequestID = 0);
 
-	~FTerrainProfilingScope();
+	~FPWGTerrainProfilingScope();
 
-	FTerrainProfilingScope(const FTerrainProfilingScope&) = delete;
-	FTerrainProfilingScope& operator=(const FTerrainProfilingScope&) = delete;
+	FPWGTerrainProfilingScope(const FPWGTerrainProfilingScope&) = delete;
+	FPWGTerrainProfilingScope& operator=(const FPWGTerrainProfilingScope&) = delete;
 
-	FTerrainProfilingScope(FTerrainProfilingScope&&) = delete;
-	FTerrainProfilingScope& operator=(FTerrainProfilingScope&&) = delete;
+	FPWGTerrainProfilingScope(FPWGTerrainProfilingScope&&) = delete;
+	FPWGTerrainProfilingScope& operator=(FPWGTerrainProfilingScope&&) = delete;
 
 private:
 	FTerrainProfilerPtr Profiler;
@@ -34,7 +34,7 @@ private:
 #define PWG_PROFILE_JOIN(A, B) PWG_PROFILE_JOIN_INTERNAL(A, B)
 
 #define PWG_PROFILE_SCOPE(Profiler, Operation) \
-	FTerrainProfilingScope PWG_PROFILE_JOIN(PWGProfilingScope_, __LINE__)(Profiler, ETerrainProfilingOperation::Operation)
+	FPWGTerrainProfilingScope PWG_PROFILE_JOIN(PWGProfilingScope_, __LINE__)(Profiler, ETerrainProfilingOperation::Operation)
 
 #define PWG_PROFILE_CHUNK_SCOPE(Profiler, Operation, Coordinate, LOD, RequestID) \
-	FTerrainProfilingScope PWG_PROFILE_JOIN(PWGProfilingScope_, __LINE__)(Profiler, ETerrainProfilingOperation::Operation, Coordinate, LOD, RequestID)
+	FPWGTerrainProfilingScope PWG_PROFILE_JOIN(PWGProfilingScope_, __LINE__)(Profiler, ETerrainProfilingOperation::Operation, Coordinate, LOD, RequestID)

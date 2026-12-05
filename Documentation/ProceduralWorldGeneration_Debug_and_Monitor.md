@@ -15,7 +15,7 @@ The terrain debug component draws chunk state, streaming ranges, and surface mea
 
 ## Quick start
 
-1. Enable the **ProceduralWorldGeneration** plugin and open a level with an `ATerrainManager` or a Blueprint derived from it.
+1. Enable the **ProceduralWorldGeneration** plugin and open a level with an `APWGTerrainManager` or a Blueprint derived from it.
 2. In the Level Editor, open **Window → PWG Monitor**. **Auto-record PIE** is enabled by default. Start Play In Editor (PIE) to capture the terrain session, or select an editor world and manager and click **Start Recording** to capture an editor-only workflow.
 3. During PIE, run the commands below from the gameplay console to see chunk bounds, generation states, and viewer-chunk information.
 
@@ -30,7 +30,7 @@ The terrain debug component draws chunk state, streaming ranges, and surface mea
 
 ## Terrain debug overlay
 
-Each terrain manager creates a `UTerrainDebugComponent`. The component applies its **Debug Settings** during BeginPlay and refreshes the overlay on its own tick after the terrain manager. Debugging starts disabled by default. The stored defaults enable chunk bounds, chunk-coordinate labels, and current-chunk screen information once the overlay is enabled.
+Each terrain manager creates a `UPWGTerrainDebugComponent`. The component applies its **Debug Settings** during BeginPlay and refreshes the overlay on its own tick after the terrain manager. Debugging starts disabled by default. The stored defaults enable chunk bounds, chunk-coordinate labels, and current-chunk screen information once the overlay is enabled.
 
 ### Chunk labels and colors
 
@@ -147,24 +147,24 @@ In Blueprint, get the component from the terrain manager with **Get Terrain Debu
 
 | Type and function | Exposure | Behavior |
 |---|---|---|
-| `ATerrainManager::GetTerrainDebugComponent()` | BlueprintPure and C++ | Returns this manager’s debug component. |
-| `UTerrainDebugComponent::SetDebugEnabled(bool bEnabled)` | BlueprintCallable and C++ | Applies the master switch and updates component tick and visuals. |
-| `UTerrainDebugComponent::IsDebugEnabled() const` | BlueprintPure and C++ | Returns the stored master switch. |
-| `UTerrainDebugComponent::SetDebugSettings(const FTerrainDebugSettings& InSettings)` | BlueprintCallable and C++ | Replaces and applies the settings. |
-| `UTerrainDebugComponent::GetDebugSettings() const` | BlueprintPure and C++ | Returns a settings copy. |
-| `UTerrainDebugComponent::GetDebugSnapshot() const` | C++ | Returns a const reference to the cached snapshot. The enabled component updates it on tick and clears it when disabled. Copy the snapshot if it needs to outlive a refresh. |
-| `ATerrainManager::BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) const` | C++ | Builds a fresh terrain snapshot on the game thread. The Monitor uses this path and can record with the overlay disabled. |
-| `ATerrainChunk::SetDebugTint(const FLinearColor& Color, float Strength)` and `ClearDebugTint()` | C++ | Apply or remove material-instance tint for a chunk. The enabled overlay can reapply its tint on the next refresh. |
+| `APWGTerrainManager::GetTerrainDebugComponent()` | BlueprintPure and C++ | Returns this manager’s debug component. |
+| `UPWGTerrainDebugComponent::SetDebugEnabled(bool bEnabled)` | BlueprintCallable and C++ | Applies the master switch and updates component tick and visuals. |
+| `UPWGTerrainDebugComponent::IsDebugEnabled() const` | BlueprintPure and C++ | Returns the stored master switch. |
+| `UPWGTerrainDebugComponent::SetDebugSettings(const FTerrainDebugSettings& InSettings)` | BlueprintCallable and C++ | Replaces and applies the settings. |
+| `UPWGTerrainDebugComponent::GetDebugSettings() const` | BlueprintPure and C++ | Returns a settings copy. |
+| `UPWGTerrainDebugComponent::GetDebugSnapshot() const` | C++ | Returns a const reference to the cached snapshot. The enabled component updates it on tick and clears it when disabled. Copy the snapshot if it needs to outlive a refresh. |
+| `APWGTerrainManager::BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) const` | C++ | Builds a fresh terrain snapshot on the game thread. The Monitor uses this path and can record with the overlay disabled. |
+| `APWGTerrainChunk::SetDebugTint(const FLinearColor& Color, float Strength)` and `ClearDebugTint()` | C++ | Apply or remove material-instance tint for a chunk. The enabled overlay can reapply its tint on the next refresh. |
 
-The native types use their original C++ names with `PWG`-prefixed headers. Add `ProceduralWorldGeneration` to the consuming module’s dependencies. The following example changes one valid manager from the game thread.
+Add `ProceduralWorldGeneration` to the consuming module’s dependencies. The following example changes one valid manager from the game thread.
 
 ```cpp
 #include "Debug/PWGTerrainDebugComponent.h"
 #include "Terrain/Actors/PWGTerrainManager.h"
 
-void ShowTerrainCollisionDebug(ATerrainManager& Manager)
+void ShowTerrainCollisionDebug(APWGTerrainManager& Manager)
 {
-    if (UTerrainDebugComponent* Debug = Manager.GetTerrainDebugComponent(); IsValid(Debug))
+    if (UPWGTerrainDebugComponent* Debug = Manager.GetTerrainDebugComponent(); IsValid(Debug))
     {
         FTerrainDebugSettings Settings = Debug->GetDebugSettings();
         Settings.bEnabled = true;
@@ -187,7 +187,7 @@ void ShowTerrainCollisionDebug(ATerrainManager& Manager)
 
 Use the game thread for manager-level profiling control and snapshots. On a selected terrain manager, **Print Profiling Statistics** and **Print Memory Statistics** are **Call In Editor** actions that write to the Output Log. The underlying functions are available in C++.
 
-| `ATerrainManager` function | Behavior |
+| `APWGTerrainManager` function | Behavior |
 |---|---|
 | `StartProfiling()` | Starts a new terrain timing capture if idle and initializes request tracking for the new capture. |
 | `StopProfiling()` | Ends timing capture and preserves the retained timing data for inspection. |
@@ -196,7 +196,7 @@ Use the game thread for manager-level profiling control and snapshots. On a sele
 | `GetTerrainProfiler() const` and `GetTerrainRequestTracker() const` | Return the underlying shared pointers, which can be empty before profiling starts. |
 | `BuildProfilingSnapshot(FTerrainProfilingSnapshot& OutSnapshot) const` | Copies the timing summary, including per-operation statistics and retention counters. |
 | `PrintProfilingStatistics() const` | Logs timing duration, sample and overwrite counts, and per-operation count, average, minimum, maximum, and total milliseconds. |
-| `BuildMemorySnapshot(FTerrainMemorySnapshot& OutSnapshot) const` | Measures the manager’s currently tracked allocations, geometry, and texture estimates. `ATerrainChunk::BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryData) const` provides the per-chunk data. |
+| `BuildMemorySnapshot(FTerrainMemorySnapshot& OutSnapshot) const` | Measures the manager’s currently tracked allocations, geometry, and texture estimates. `APWGTerrainChunk::BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryData) const` provides the per-chunk data. |
 | `PrintMemoryStatistics() const` | Logs the memory snapshot in bytes and MiB, with detailed resident and async accounting and separate texture estimates. |
 
 `bProfileOnBeginPlay` can start terrain profiling during gameplay initialization. `ProfilingHistoryCapacity` defaults to 16,384, sets retained terrain timing and request history capacities when their collectors are created, and is separate from the Monitor’s frame-history capacity. Let the Monitor control profiling while it records. An external stop or reset can invalidate operation attribution or leave gaps in the export.

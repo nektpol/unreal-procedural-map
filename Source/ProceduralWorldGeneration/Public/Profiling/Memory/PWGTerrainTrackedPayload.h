@@ -5,18 +5,18 @@
 #include "CoreMinimal.h"
 #include "Profiling/Memory/PWGTerrainAsyncMemoryTracker.h"
 
-class FTerrainPayloadMemoryLease
+class FPWGTerrainPayloadMemoryLease
 {
 public:
-	FTerrainPayloadMemoryLease() = default;
+	FPWGTerrainPayloadMemoryLease() = default;
 
-	~FTerrainPayloadMemoryLease()
+	~FPWGTerrainPayloadMemoryLease()
 	{
 		Release();
 	}
 
-	FTerrainPayloadMemoryLease(const FTerrainPayloadMemoryLease&) = delete;
-	FTerrainPayloadMemoryLease& operator=(const FTerrainPayloadMemoryLease&) = delete;
+	FPWGTerrainPayloadMemoryLease(const FPWGTerrainPayloadMemoryLease&) = delete;
+	FPWGTerrainPayloadMemoryLease& operator=(const FPWGTerrainPayloadMemoryLease&) = delete;
 
 	void Register(const FTerrainAsyncMemoryTrackerPtr& InTracker, ETerrainAsyncMemoryCategory InCategory, uint64 InBytes)
 	{
@@ -59,10 +59,10 @@ private:
 };
 
 template<typename PayloadType>
-class TTerrainTrackedPayload
+class TPWGTerrainTrackedPayload
 {
 public:
-	TTerrainTrackedPayload(const FTerrainAsyncMemoryTrackerPtr& InTracker, ETerrainAsyncMemoryCategory InCategory, PayloadType InData)
+	TPWGTerrainTrackedPayload(const FTerrainAsyncMemoryTrackerPtr& InTracker, ETerrainAsyncMemoryCategory InCategory, PayloadType InData)
 		: Data(MoveTemp(InData))
 	{
 		if (InTracker.IsValid())
@@ -71,11 +71,11 @@ public:
 		}
 	}
 
-	TTerrainTrackedPayload(const TTerrainTrackedPayload&) = delete;
-	TTerrainTrackedPayload& operator=(const TTerrainTrackedPayload&) = delete;
+	TPWGTerrainTrackedPayload(const TPWGTerrainTrackedPayload&) = delete;
+	TPWGTerrainTrackedPayload& operator=(const TPWGTerrainTrackedPayload&) = delete;
 
-	TTerrainTrackedPayload(TTerrainTrackedPayload&&) = delete;
-	TTerrainTrackedPayload& operator=(TTerrainTrackedPayload&&) = delete;
+	TPWGTerrainTrackedPayload(TPWGTerrainTrackedPayload&&) = delete;
+	TPWGTerrainTrackedPayload& operator=(TPWGTerrainTrackedPayload&&) = delete;
 
 	const PayloadType& GetData() const
 	{
@@ -97,7 +97,7 @@ public:
 
 private:
 	// Declared before Data so that it is destroyed after Data.
-	FTerrainPayloadMemoryLease MemoryLease;
+	FPWGTerrainPayloadMemoryLease MemoryLease;
 
 	PayloadType Data;
 
@@ -106,4 +106,4 @@ private:
 
 template<typename PayloadType>
 using TTerrainTrackedPayloadPtr =
-	TSharedPtr<TTerrainTrackedPayload<PayloadType>, ESPMode::ThreadSafe>;
+	TSharedPtr<TPWGTerrainTrackedPayload<PayloadType>, ESPMode::ThreadSafe>;

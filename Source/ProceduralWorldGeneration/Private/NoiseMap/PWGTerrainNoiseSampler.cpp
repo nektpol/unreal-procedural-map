@@ -3,7 +3,7 @@
 #include "NoiseMap/PWGTerrainNoiseSampler.h"
 #include "Math/RandomStream.h"
 
-FTerrainNoiseSampler::FTerrainNoiseSampler(const FNoiseMapGenerationParameters& InParameters)
+FPWGTerrainNoiseSampler::FPWGTerrainNoiseSampler(const FNoiseMapGenerationParameters& InParameters)
 {
 	FNoiseMapGenerationParameters Parameters = InParameters;
 
@@ -45,7 +45,7 @@ FTerrainNoiseSampler::FTerrainNoiseSampler(const FNoiseMapGenerationParameters& 
 	}
 }
 
-float FTerrainNoiseSampler::SampleRaw(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const
+float FPWGTerrainNoiseSampler::SampleRaw(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const
 {
 	const float HalfWidth = MapWidth * 0.5f;
 	const float HalfHeight = MapHeight * 0.5f;
@@ -65,12 +65,12 @@ float FTerrainNoiseSampler::SampleRaw(int32 X, int32 Y, int32 MapWidth, int32 Ma
 	return NoiseHeight;
 }
 
-float FTerrainNoiseSampler::SampleNormalized(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const
+float FPWGTerrainNoiseSampler::SampleNormalized(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const
 {
 	return NormalizeValue(SampleRaw(X, Y, MapWidth, MapHeight));
 }
 
-float FTerrainNoiseSampler::NormalizeValue(float RawValue) const
+float FPWGTerrainNoiseSampler::NormalizeValue(float RawValue) const
 {
 	if (InvNormalizationRange <= 0.f)
 	{
@@ -80,7 +80,7 @@ float FTerrainNoiseSampler::NormalizeValue(float RawValue) const
 	return FMath::Clamp((RawValue + MaxPossibleHeight) * InvNormalizationRange, 0.f, 1.f);
 }
 
-bool FTerrainNoiseSampler::IsValid() const
+bool FPWGTerrainNoiseSampler::IsValid() const
 {
 	return !OctaveData.IsEmpty()
 		&& FMath::IsFinite(InvScale)

@@ -10,9 +10,9 @@
 #include "HAL/IConsoleManager.h"
 #include "Containers/UnrealString.h"
 
-TArray<IConsoleObject*> FTerrainDebugCommands::RegisteredCommands;
+TArray<IConsoleObject*> FPWGTerrainDebugCommands::RegisteredCommands;
 
-void FTerrainDebugCommands::Register()
+void FPWGTerrainDebugCommands::Register()
 {
 #if !UE_BUILD_SHIPPING
 
@@ -51,7 +51,7 @@ void FTerrainDebugCommands::Register()
 #endif
 }
 
-void FTerrainDebugCommands::Unregister()
+void FPWGTerrainDebugCommands::Unregister()
 {
 	for (IConsoleObject* Command : RegisteredCommands)
 	{
@@ -64,7 +64,7 @@ void FTerrainDebugCommands::Unregister()
 	RegisteredCommands.Reset();
 }
 
-void FTerrainDebugCommands::RegisterBoolCommand(const TCHAR* Name, const TCHAR* Help, bool FTerrainDebugSettings::* Property)
+void FPWGTerrainDebugCommands::RegisterBoolCommand(const TCHAR* Name, const TCHAR* Help, bool FTerrainDebugSettings::* Property)
 {
 	IConsoleObject* Command = IConsoleManager::Get().RegisterConsoleCommand(
 		Name,
@@ -82,7 +82,7 @@ void FTerrainDebugCommands::RegisterBoolCommand(const TCHAR* Name, const TCHAR* 
 	}
 }
 
-void FTerrainDebugCommands::RegisterFloatCommand(const TCHAR* Name, const TCHAR* Help, float FTerrainDebugSettings::* Property, float MinValue)
+void FPWGTerrainDebugCommands::RegisterFloatCommand(const TCHAR* Name, const TCHAR* Help, float FTerrainDebugSettings::* Property, float MinValue)
 {
 	IConsoleObject* Command = IConsoleManager::Get().RegisterConsoleCommand(
 		Name,
@@ -100,7 +100,7 @@ void FTerrainDebugCommands::RegisterFloatCommand(const TCHAR* Name, const TCHAR*
 	}
 }
 
-void FTerrainDebugCommands::ExecuteBoolCommand(const TArray<FString>& Args, UWorld* World, bool FTerrainDebugSettings::* Property)
+void FPWGTerrainDebugCommands::ExecuteBoolCommand(const TArray<FString>& Args, UWorld* World, bool FTerrainDebugSettings::* Property)
 {
 	if (Args.IsEmpty())
 	{
@@ -135,7 +135,7 @@ void FTerrainDebugCommands::ExecuteBoolCommand(const TArray<FString>& Args, UWor
 	});
 }
 
-void FTerrainDebugCommands::ExecuteFloatCommand(const TArray<FString>& Args, UWorld* World, float FTerrainDebugSettings::* Property, float MinValue)
+void FPWGTerrainDebugCommands::ExecuteFloatCommand(const TArray<FString>& Args, UWorld* World, float FTerrainDebugSettings::* Property, float MinValue)
 {
 	if (Args.Num() != 1)
 	{
@@ -159,7 +159,7 @@ void FTerrainDebugCommands::ExecuteFloatCommand(const TArray<FString>& Args, UWo
 	});
 }
 
-void FTerrainDebugCommands::ApplyToDebugSettings(UWorld* World, TFunctionRef<void(FTerrainDebugSettings&)> Modifier)
+void FPWGTerrainDebugCommands::ApplyToDebugSettings(UWorld* World, TFunctionRef<void(FTerrainDebugSettings&)> Modifier)
 {
 	check(IsInGameThread());
 
@@ -171,16 +171,16 @@ void FTerrainDebugCommands::ApplyToDebugSettings(UWorld* World, TFunctionRef<voi
 
 	int32 ModifiedComponents = 0;
 
-	for (TActorIterator<ATerrainManager> It(World); It; ++It)
+	for (TActorIterator<APWGTerrainManager> It(World); It; ++It)
 	{
-		ATerrainManager* Manager = *It;
+		APWGTerrainManager* Manager = *It;
 
 		if (!IsValid(Manager))
 		{
 			continue;
 		}
 
-		UTerrainDebugComponent* DebugComponent = Manager->GetTerrainDebugComponent();
+		UPWGTerrainDebugComponent* DebugComponent = Manager->GetTerrainDebugComponent();
 
 		if (!IsValid(DebugComponent))
 		{
@@ -199,12 +199,12 @@ void FTerrainDebugCommands::ApplyToDebugSettings(UWorld* World, TFunctionRef<voi
 	UE_LOG(LogTemp, Log, TEXT("PWG Debug: Updated %d terrain debug components."), ModifiedComponents);
 }
 
-void FTerrainDebugCommands::RegisterColorModeCommand()
+void FPWGTerrainDebugCommands::RegisterColorModeCommand()
 {
 	IConsoleObject* Command = IConsoleManager::Get().RegisterConsoleCommand(
 		TEXT("pwg.Debug.ColorMode"),
 		TEXT("Set chunk color mode: Visibility, LOD, Generation, Collision."),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&FTerrainDebugCommands::ExecuteColorModeCommand),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&FPWGTerrainDebugCommands::ExecuteColorModeCommand),
 		ECVF_Default);
 
 	if (Command)
@@ -213,7 +213,7 @@ void FTerrainDebugCommands::RegisterColorModeCommand()
 	}
 }
 
-void FTerrainDebugCommands::ExecuteColorModeCommand(const TArray<FString>& Args, UWorld* World)
+void FPWGTerrainDebugCommands::ExecuteColorModeCommand(const TArray<FString>& Args, UWorld* World)
 {
 	if (Args.Num() != 1)
 	{
@@ -253,7 +253,7 @@ void FTerrainDebugCommands::ExecuteColorModeCommand(const TArray<FString>& Args,
 	});
 }
 
-void FTerrainDebugCommands::ExecuteInspectorModeCommand(const TArray<FString>& Args, UWorld* World)
+void FPWGTerrainDebugCommands::ExecuteInspectorModeCommand(const TArray<FString>& Args, UWorld* World)
 {
 	if (Args.Num() != 1)
 	{
@@ -289,7 +289,7 @@ void FTerrainDebugCommands::ExecuteInspectorModeCommand(const TArray<FString>& A
 	});
 }
 
-void FTerrainDebugCommands::ExecuteInspectAtCommand(const TArray<FString>& Args, UWorld* World)
+void FPWGTerrainDebugCommands::ExecuteInspectAtCommand(const TArray<FString>& Args, UWorld* World)
 {
 	if (Args.Num() != 2)
 	{
@@ -321,7 +321,7 @@ void FTerrainDebugCommands::ExecuteInspectAtCommand(const TArray<FString>& Args,
 	});
 }
 
-void FTerrainDebugCommands::RegisterInspectorCommands()
+void FPWGTerrainDebugCommands::RegisterInspectorCommands()
 {
 	RegisterBoolCommand(TEXT("pwg.Debug.Inspector"), TEXT("Toggle terrain surface inspector."), &FTerrainDebugSettings::bShowSurfaceInspector);
 	RegisterBoolCommand(TEXT("pwg.Debug.InspectorProcedural"), TEXT("Allow procedural inspection of unloaded terrain."), &FTerrainDebugSettings::bAllowProceduralInspection);
@@ -336,7 +336,7 @@ void FTerrainDebugCommands::RegisterInspectorCommands()
 	IConsoleObject* ModeCommand = IConsoleManager::Get().RegisterConsoleCommand(
 		TEXT("pwg.Debug.InspectorMode"),
 		TEXT("Set terrain inspection mode: Mouse, Viewer or Fixed."),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&FTerrainDebugCommands::ExecuteInspectorModeCommand),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&FPWGTerrainDebugCommands::ExecuteInspectorModeCommand),
 		ECVF_Default);
 
 	if (ModeCommand)
@@ -347,7 +347,7 @@ void FTerrainDebugCommands::RegisterInspectorCommands()
 	IConsoleObject* LocationCommand = IConsoleManager::Get().RegisterConsoleCommand(
 		TEXT("pwg.Debug.InspectAt"),
 		TEXT("Inspect terrain at world X and Y coordinates."),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&FTerrainDebugCommands::ExecuteInspectAtCommand),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&FPWGTerrainDebugCommands::ExecuteInspectAtCommand),
 		ECVF_Default);
 
 	if (LocationCommand)

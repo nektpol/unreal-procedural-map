@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 
-class PROCEDURALWORLDGENERATION_API FTerrainCoordinateUtility
+class PROCEDURALWORLDGENERATION_API FPWGTerrainCoordinateUtility
 {
 public:
 	static bool TryWorldToSampleCoordinate(const FVector2D& WorldLocation, const FVector2D& ChunkCenter, double CellSize, int32 MapSize, FVector2D& OutSampleCoordinate);
