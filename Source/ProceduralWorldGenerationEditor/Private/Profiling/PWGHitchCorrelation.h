@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Profiling/PWGFrameProfilingTypes.h"
-#include "Profiling/TerrainProfilingTypes.h"
+#include "Profiling/PWGTerrainProfilingTypes.h"
 
 struct FPWGHitchOperationStatistics
 {

@@ -2,10 +2,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Debug/TerrainDebugSnapshot.h"
-#include "Profiling/TerrainProfilingTypes.h"
-#include "Profiling/TerrainRequestTypes.h"
-#include "Profiling/TerrainMemoryTypes.h"
+#include "Debug/PWGTerrainDebugSnapshot.h"
+#include "Profiling/PWGTerrainProfilingTypes.h"
+#include "Profiling/Requests/PWGTerrainRequestTypes.h"
+#include "Profiling/Memory/PWGTerrainMemoryTypes.h"
 #include "Profiling/PWGFrameProfilingTypes.h"
 #include "Profiling/PWGHitchCorrelation.h"
 

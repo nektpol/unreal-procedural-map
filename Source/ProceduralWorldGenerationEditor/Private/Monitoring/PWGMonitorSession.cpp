@@ -5,7 +5,7 @@
 #include "ProfilingDebugging/MiscTrace.h"
 #include "ProfilingDebugging/CountersTrace.h"
 
-#include "Generation/TerrainManager.h"
+#include "Terrain/Actors/PWGTerrainManager.h"
 
 #include "Editor.h"
 #include "Engine/Engine.h"

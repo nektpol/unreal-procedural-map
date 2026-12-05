@@ -6,8 +6,8 @@
 #include "HAL/CriticalSection.h"
 #include "Monitoring/PWGMonitorRecordingTypes.h"
 #include "Profiling/PWGFrameProfiler.h"
-#include "Profiling/TerrainProfiler.h"
-#include "Profiling/TerrainRequestTracker.h"
+#include "Profiling/PWGTerrainProfiler.h"
+#include "Profiling/Requests/PWGTerrainRequestTracker.h"
 
 class FEvent;
 class FRunnableThread;

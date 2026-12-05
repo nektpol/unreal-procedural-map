@@ -1,7 +1,7 @@
 // Developed by Neko Creative Technologies
 #include "Profiling/PWGTimelineHistory.h"
-#include "Debug/TerrainDebugSnapshot.h"
-#include "Profiling/TerrainMemoryTypes.h"
+#include "Debug/PWGTerrainDebugSnapshot.h"
+#include "Profiling/Memory/PWGTerrainMemoryTypes.h"
 
 namespace
 {

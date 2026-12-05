@@ -27,9 +27,9 @@ This reference describes the public gameplay-facing API and the supporting nativ
 The primary entry point is `ATerrainManager`. Place a configured manager in the world and obtain a reference to it from the calling system. Examples assume `TerrainManager` is a valid pointer and run on the game thread. Independent examples are illustrative snippets, not complete actor classes.
 
 ```cpp
-#include "Generation/TerrainManager.h"
-#include "Generation/TerrainChunk.h" // For direct chunk access only.
-#include "Terrain/TerrainSurfaceData.h"
+#include "Terrain/Actors/PWGTerrainManager.h"
+#include "Terrain/Actors/PWGTerrainChunk.h" // For direct chunk access only.
+#include "Terrain/Surface/PWGTerrainSurfaceData.h"
 ```
 
 Add `ProceduralWorldGeneration` to the consuming module's dependencies if the module uses this plugin's C++ API.

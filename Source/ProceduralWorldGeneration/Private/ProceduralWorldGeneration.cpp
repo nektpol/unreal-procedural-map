@@ -1,7 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ProceduralWorldGeneration.h"
-#include "Debug/TerrainDebugCommands.h"
+#include "Debug/PWGTerrainDebugCommands.h"
 
 #define LOCTEXT_NAMESPACE "FProceduralWorldGenerationModule"
 

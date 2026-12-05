@@ -2,7 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Profiling/TerrainRequestTypes.h"
+#include "Profiling/Requests/PWGTerrainRequestTypes.h"
 
 struct FTerrainDebugSnapshot;
 struct FTerrainMemorySnapshot;
