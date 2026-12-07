@@ -1334,7 +1334,7 @@ void APWGTerrainChunk::ApplyEditorTransactionPolicy()
 #if WITH_EDITOR
 	const UWorld* World = GetWorld();
 
-	if (!World || World->WorldType != EWorldType::Editor)
+	if (!World || (World->WorldType != EWorldType::Editor && World->WorldType != EWorldType::PIE))
 	{
 		return;
 	}

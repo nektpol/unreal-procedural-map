@@ -570,12 +570,16 @@ void APWGTerrainManager::ReleaseChunk(APWGTerrainChunk* Chunk)
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkRelease);
 	PWG_PROFILE_CHUNK_SCOPE(TerrainProfiler, ChunkRelease, Chunk->GetChunkCoordinate(), Chunk->GetCurrentLOD(), 0);
 
+	Chunk->ApplyEditorTransactionPolicy();
 	Chunk->ResetChunk();
 
 	ChunkPool.Add(Chunk);
 
 #if WITH_EDITOR
-	Chunk->SetActorLabel(TEXT("TerrainChunk [Pooled]"));
+	if (const UWorld* World = GetWorld(); World && World->WorldType == EWorldType::Editor)
+	{
+		Chunk->SetActorLabel(TEXT("TerrainChunk [Pooled]"), false);
+	}
 #endif
 }
 
@@ -631,12 +635,12 @@ APWGTerrainChunk* APWGTerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 
 	if (IsValid(Chunk))
 	{
+		Chunk->ApplyEditorTransactionPolicy();
 		Chunk->SetActorTransform(ChunkTransform);
 
 		Chunk->SetGenerationScheduler(GenerationScheduler);
 		Chunk->SetChunkCoordinate(ChunkCoord);
 		Chunk->SetChunkParameters(ChunkParams);
-		Chunk->ApplyEditorTransactionPolicy();
 	}
 	else
 	{
@@ -649,12 +653,25 @@ APWGTerrainChunk* APWGTerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 		SpawnParameters.bDeferConstruction = true;
 		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-		if (!GetWorld()->IsGameWorld())
+		UWorld* World = GetWorld();
+		if (!World->IsGameWorld())
 		{
 			SpawnParameters.ObjectFlags |= RF_Transient | RF_DuplicateTransient;
 		}
 
-		Chunk = GetWorld()->SpawnActor<APWGTerrainChunk>(
+#if WITH_EDITOR
+		if (World->WorldType == EWorldType::Editor || World->WorldType == EWorldType::PIE)
+		{
+			SpawnParameters.ObjectFlags &= ~RF_Transactional;
+			// Clear the native component flags before spawn observers and initialization run.
+			SpawnParameters.CustomPreSpawnInitialization = [](AActor* Actor)
+			{
+				CastChecked<APWGTerrainChunk>(Actor)->ApplyEditorTransactionPolicy();
+			};
+		}
+#endif
+
+		Chunk = World->SpawnActor<APWGTerrainChunk>(
 			APWGTerrainChunk::StaticClass(),
 			ChunkTransform,
 			SpawnParameters);
@@ -670,11 +687,15 @@ APWGTerrainChunk* APWGTerrainManager::AcquireChunk(const FIntPoint& ChunkCoord)
 
 		Chunk->FinishSpawning(ChunkTransform);
 
+		Chunk->ApplyEditorTransactionPolicy();
 		Chunk->AttachToActor(this, FAttachmentTransformRules::KeepWorldTransform);
 	}
 
 #if WITH_EDITOR
-	Chunk->SetActorLabel(FString::Printf(TEXT("TerrainChunk [%d, %d]"), ChunkCoord.X, ChunkCoord.Y));
+	if (const UWorld* World = GetWorld(); World && World->WorldType == EWorldType::Editor)
+	{
+		Chunk->SetActorLabel(FString::Printf(TEXT("TerrainChunk [%d, %d]"), ChunkCoord.X, ChunkCoord.Y), false);
+	}
 #endif
 
 	Chunk->SetChunkVisible(false);
