@@ -17,6 +17,7 @@
 
 class UProceduralMeshComponent;
 class UPWGTerrainPalette;
+class UTexture2D;
 
 UCLASS()
 class PROCEDURALWORLDGENERATION_API APWGTerrainChunk : public AActor
@@ -121,6 +122,16 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> TerrainMaterialInstance;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> NoiseMapMaterialInstance;
+
+	// Generated textures are independent of visual mesh LOD.
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UTexture2D> CachedColoredTexture;
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UTexture2D> CachedGrayscaleTexture;
+
+	TWeakObjectPtr<UPWGTerrainPalette> CachedTerrainPalette;
+	TArray<TPair<float, FColor>> CachedTerrainPaletteEntries;
 	
 	bool bNoiseMapRequested = false;
 	bool bCollisionRequired = false;
@@ -134,6 +145,10 @@ private:
 	void GenerateNoiseMap();
 	
 	void ApplyColoredTextureToMesh();
+	void ApplyGrayscaleTextureToMesh();
+	bool IsCachedColoredTextureValid() const;
+	void InvalidateColoredTexture();
+	void InvalidateGeneratedTextures(int32 LOD);
 	void InitializeMaterials();
 	
 	void RequestNoiseMap();

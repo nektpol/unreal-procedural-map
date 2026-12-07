@@ -58,6 +58,7 @@ void APWGTerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGe
 	PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkParameterAssignment, ChunkCoordinate, InGenerationParameters.LevelOfDetail, 0);
 
 	InvalidateGenerationRequests();
+	InvalidateGeneratedTextures(CurrentLOD);
 
 	GenerationParameters = InGenerationParameters;
 
@@ -100,27 +101,7 @@ void APWGTerrainChunk::GenerateChunk()
 		if (IsValid(NoiseMapMaterialInstance))
 		{
 			GeneratePlane();
-
-			const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
-
-			UTexture2D* NoiseTexture = nullptr;
-
-			{
-				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
-				PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
-
-				NoiseTexture = NoiseMap.GenerateTexture();
-			}
-
-			if (IsValid(NoiseTexture))
-			{
-				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureMaterialAssignment);
-				PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureMaterialAssignment, ChunkCoordinate, CurrentLOD, 0);
-
-				NoiseMapMaterialInstance->SetTextureParameterValue(TEXT("Texture"), NoiseTexture);
-
-				TerrainMesh->SetMaterial(0, NoiseMapMaterialInstance);
-			}
+			ApplyGrayscaleTextureToMesh();
 		}
 		break;
 
@@ -145,6 +126,7 @@ void APWGTerrainChunk::GenerateChunk()
 
 void APWGTerrainChunk::GenerateNoiseMap()
 {
+	InvalidateGeneratedTextures(CurrentLOD);
 	NoiseMap = FNoiseMap::GenerateNoiseMap(GenerationParameters.MapChunkSize, GenerationParameters.MapChunkSize, GenerationParameters.NoiseGenerationParameters);
 }
 
@@ -202,65 +184,145 @@ void APWGTerrainChunk::ResetChunk()
 		CollisionMesh->ClearAllMeshSections();
 	}
 
-	{
-		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkTextureRelease);
-		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkTextureRelease, ChunkCoordinate, PreviousLOD, 0);
-
-		if (IsValid(TerrainMaterialInstance))
-		{
-			TerrainMaterialInstance->SetTextureParameterValue(TEXT("Texture"), nullptr);
-		}
-
-		if (IsValid(NoiseMapMaterialInstance))
-		{
-			NoiseMapMaterialInstance->SetTextureParameterValue(TEXT("Texture"), nullptr);
-		}
-	}
+	InvalidateGeneratedTextures(PreviousLOD);
 }
 
 void APWGTerrainChunk::ApplyColoredTextureToMesh()
 {
 	if (!IsValid(GenerationParameters.TerrainPalette) || GenerationParameters.TerrainPalette->TerrainTypes.IsEmpty())
 	{
+		InvalidateColoredTexture();
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::ApplyColoredTextureToMesh - Invalid terrain palette"));
-
 		return;
 	}
 
 	if (!IsValid(TerrainMaterialInstance))
 	{
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::ApplyColoredTextureToMesh - Invalid terrain material instance"));
-
 		return;
 	}
 
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
 
-	UTexture2D* TerrainTexture = nullptr;
-
+	if (!IsCachedColoredTextureValid())
 	{
-		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
-		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
+		InvalidateColoredTexture();
 
-		TerrainTexture = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(
-			NoiseMap,
-			GenerationParameters.TerrainPalette);
-	}
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
+			PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
 
-	if (!IsValid(TerrainTexture))
-	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::ApplyColoredTextureToMesh - Invalid terrain texture"));
+			CachedColoredTexture = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(NoiseMap, GenerationParameters.TerrainPalette);
+		}
 
-		return;
+		if (!IsValid(CachedColoredTexture))
+		{
+			UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainChunk::ApplyColoredTextureToMesh - Invalid terrain texture"));
+			return;
+		}
+
+		CachedTerrainPalette = GenerationParameters.TerrainPalette.Get();
+		const TArray<FTerrainType>& TerrainTypes = GenerationParameters.TerrainPalette->TerrainTypes;
+		CachedTerrainPaletteEntries.Reserve(TerrainTypes.Num());
+
+		for (const FTerrainType& TerrainType : TerrainTypes)
+		{
+			CachedTerrainPaletteEntries.Emplace(TerrainType.HeightThreshold, TerrainType.Color);
+		}
 	}
 
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureMaterialAssignment);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureMaterialAssignment, ChunkCoordinate, CurrentLOD, 0);
 
-		TerrainMaterialInstance->SetTextureParameterValue(TEXT("Texture"), TerrainTexture);
-
+		TerrainMaterialInstance->SetTextureParameterValue(TEXT("Texture"), CachedColoredTexture.Get());
 		TerrainMesh->SetMaterial(0, TerrainMaterialInstance);
+	}
+}
+
+void APWGTerrainChunk::ApplyGrayscaleTextureToMesh()
+{
+	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
+
+	if (!IsValid(CachedGrayscaleTexture))
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
+		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
+
+		CachedGrayscaleTexture = NoiseMap.GenerateTexture();
+	}
+
+	if (IsValid(CachedGrayscaleTexture))
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureMaterialAssignment);
+		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureMaterialAssignment, ChunkCoordinate, CurrentLOD, 0);
+
+		NoiseMapMaterialInstance->SetTextureParameterValue(TEXT("Texture"), CachedGrayscaleTexture.Get());
+		TerrainMesh->SetMaterial(0, NoiseMapMaterialInstance);
+	}
+}
+
+bool APWGTerrainChunk::IsCachedColoredTextureValid() const
+{
+	const UPWGTerrainPalette* Palette = GenerationParameters.TerrainPalette.Get();
+
+	if (!IsValid(CachedColoredTexture) || !IsValid(Palette) || CachedTerrainPalette.Get() != Palette)
+	{
+		return false;
+	}
+
+	const TArray<FTerrainType>& TerrainTypes = Palette->TerrainTypes;
+
+	if (TerrainTypes.Num() != CachedTerrainPaletteEntries.Num())
+	{
+		return false;
+	}
+
+	for (int32 Index = 0; Index < TerrainTypes.Num(); ++Index)
+	{
+		const FTerrainType& TerrainType = TerrainTypes[Index];
+		const TPair<float, FColor>& CachedEntry = CachedTerrainPaletteEntries[Index];
+		const bool bCurrentFinite = FMath::IsFinite(TerrainType.HeightThreshold);
+		const bool bCachedFinite = FMath::IsFinite(CachedEntry.Key);
+
+		// The palette evaluator ignores all non-finite thresholds.
+		if (bCurrentFinite != bCachedFinite)
+		{
+			return false;
+		}
+
+		if (bCurrentFinite && (TerrainType.HeightThreshold != CachedEntry.Key || TerrainType.Color != CachedEntry.Value))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void APWGTerrainChunk::InvalidateColoredTexture()
+{
+	CachedColoredTexture = nullptr;
+	CachedTerrainPalette.Reset();
+	CachedTerrainPaletteEntries.Reset();
+
+	if (IsValid(TerrainMaterialInstance))
+	{
+		TerrainMaterialInstance->SetTextureParameterValue(TEXT("Texture"), nullptr);
+	}
+}
+
+void APWGTerrainChunk::InvalidateGeneratedTextures(int32 LOD)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkTextureRelease);
+	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkTextureRelease, ChunkCoordinate, LOD, 0);
+
+	InvalidateColoredTexture();
+	CachedGrayscaleTexture = nullptr;
+
+	if (IsValid(NoiseMapMaterialInstance))
+	{
+		NoiseMapMaterialInstance->SetTextureParameterValue(TEXT("Texture"), nullptr);
 	}
 }
 
@@ -564,6 +626,7 @@ void APWGTerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkEndPlay, ChunkCoordinate, CurrentLOD, 0);
 
 	InvalidateGenerationRequests();
+	InvalidateGeneratedTextures(CurrentLOD);
 
 	GenerationScheduler.Reset();
 
@@ -617,6 +680,7 @@ ETerrainRequestOutcome APWGTerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap
 		return ETerrainRequestOutcome::InvalidGeneratedData;
 	}
 
+	InvalidateGeneratedTextures(CurrentLOD);
 	NoiseMap = MoveTemp(InNoiseMap);
 
 	GenerateChunk();
@@ -1008,26 +1072,32 @@ void APWGTerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryDa
 {
 	check(IsInGameThread());
 
-	const UTexture2D* TerrainTexture = nullptr;
-	const UTexture2D* NoiseTexture = nullptr;
+	TArray<const UTexture2D*, TInlineAllocator<5>> Textures;
 
-	if (IsValid(TerrainMaterialInstance))
+	Textures.AddUnique(CachedColoredTexture.Get());
+	Textures.AddUnique(CachedGrayscaleTexture.Get());
+
+	auto CollectMaterialTexture = [&Textures](UMaterialInstanceDynamic* MaterialInstance)
 	{
-		TerrainTexture = Cast<UTexture2D>(
-			TerrainMaterialInstance->K2_GetTextureParameterValue(TEXT("Texture")));
+		if (IsValid(MaterialInstance))
+		{
+			Textures.AddUnique(Cast<UTexture2D>(MaterialInstance->K2_GetTextureParameterValue(TEXT("Texture"))));
+		}
+	};
+
+	CollectMaterialTexture(TerrainMaterialInstance.Get());
+	CollectMaterialTexture(NoiseMapMaterialInstance.Get());
+
+	if (IsValid(TerrainMesh))
+	{
+		CollectMaterialTexture(Cast<UMaterialInstanceDynamic>(TerrainMesh->GetMaterial(0)));
 	}
 
-	if (IsValid(NoiseMapMaterialInstance))
-	{
-		NoiseTexture = Cast<UTexture2D>(
-			NoiseMapMaterialInstance->K2_GetTextureParameterValue(TEXT("Texture")));
-	}
-
-	auto AccountTexture = [&OutMemoryData](const UTexture2D* Texture)
+	for (const UTexture2D* Texture : Textures)
 	{
 		if (!IsValid(Texture) || !Texture->HasAnyFlags(RF_Transient))
 		{
-			return;
+			continue;
 		}
 
 		const int32 Width = Texture->GetSizeX();
@@ -1035,22 +1105,11 @@ void APWGTerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryDa
 
 		if (Width <= 0 || Height <= 0)
 		{
-			return;
+			continue;
 		}
 
 		++OutMemoryData.TextureCount;
-
-		OutMemoryData.EstimatedTextureBytes +=
-			static_cast<uint64>(Width)
-			* static_cast<uint64>(Height)
-			* 4ull;
-	};
-
-	AccountTexture(TerrainTexture);
-
-	if (NoiseTexture != TerrainTexture)
-	{
-		AccountTexture(NoiseTexture);
+		OutMemoryData.EstimatedTextureBytes += static_cast<uint64>(Width) * static_cast<uint64>(Height) * 4ull;
 	}
 }
 
