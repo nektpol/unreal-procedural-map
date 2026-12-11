@@ -2,6 +2,10 @@
 
 #include "NoiseMap/PWGNoiseMap.h"
 
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Profiling/PWGTerrainProfilingContext.h"
+#include "Profiling/PWGTerrainProfilingScope.h"
+
 #include "Terrain/Surface/PWGTerrainTypeEvaluator.h"
 #include "PWGLogCategories.h"
 #include "Engine/Texture2D.h"
@@ -118,6 +122,11 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(int32 MapWidth, int32 MapHeight, const FNo
 
 UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB) const
 {
+	return GenerateTexture(bSRGB, FTerrainProfilingContext());
+}
+
+UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB, const FTerrainProfilingContext& ProfilingContext) const
+{
 	if (!IsValid() || !IsInGameThread())
 	{
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GenerateTexture - Invalid noise map or not in game thread"));
@@ -126,7 +135,14 @@ UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB) const
 
 	const TConstArrayView64<uint8> ImageData(reinterpret_cast<const uint8*>(Colors.GetData()),static_cast<int64>(Colors.Num()) * sizeof(FColor));
 
-	UTexture2D* Texture = UTexture2D::CreateTransient(Width,Height,PF_B8G8R8A8,NAME_None,ImageData);
+	UTexture2D* Texture = nullptr;
+
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreateTransient);
+		PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureCreateTransient, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+
+		Texture = UTexture2D::CreateTransient(Width,Height,PF_B8G8R8A8,NAME_None,ImageData);
+	}
 
 	if (!Texture)
 	{
@@ -140,7 +156,12 @@ UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB) const
 	Texture->AddressX = TA_Clamp;
 	Texture->AddressY = TA_Clamp;
 
-	Texture->UpdateResource();
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureResourceUpdate);
+		PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureResourceUpdate, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+
+		Texture->UpdateResource();
+	}
 
 	return Texture;
 }
@@ -213,14 +234,29 @@ void FNoiseMap::GenerateColors()
 
 void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes)
 {
+	GenerateColors(TerrainTypes, FTerrainProfilingContext());
+}
+
+void FNoiseMap::GenerateColors(const TArray<FTerrainType>& TerrainTypes, const FTerrainProfilingContext& ProfilingContext)
+{
 	if (!IsValid())
 	{
 		return;
 	}
 
-	TArray<FTerrainType> SortedTerrainTypes = TerrainTypes;
+	TArray<FTerrainType> SortedTerrainTypes = [&TerrainTypes, &ProfilingContext]()
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TexturePalettePreparation);
+		PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TexturePalettePreparation, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
 
-	FPWGTerrainTypeEvaluator::SortTerrainTypes(SortedTerrainTypes);
+		TArray<FTerrainType> Result = TerrainTypes;
+		FPWGTerrainTypeEvaluator::SortTerrainTypes(Result);
+
+		return Result;
+	}();
+
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TexturePixelColorGeneration);
+	PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TexturePixelColorGeneration, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
 
 	if (SortedTerrainTypes.IsEmpty())
 	{

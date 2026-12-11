@@ -93,6 +93,13 @@ enum class ETerrainProfilingOperation : uint8
 	
 	MemorySnapshotCreation,
 
+	// Texture creation breakdown (append to preserve existing operation IDs)
+	TextureNoiseMapCopy,
+	TexturePalettePreparation,
+	TexturePixelColorGeneration,
+	TextureCreateTransient,
+	TextureResourceUpdate,
+
 	Count
 	
 };

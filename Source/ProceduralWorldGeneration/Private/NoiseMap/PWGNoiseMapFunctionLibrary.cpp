@@ -2,6 +2,10 @@
 
 #include "NoiseMap/PWGNoiseMapFunctionLibrary.h"
 
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Profiling/PWGTerrainProfilingContext.h"
+#include "Profiling/PWGTerrainProfilingScope.h"
+
 #include "Terrain/Surface/PWGTerrainPalette.h"
 
 FNoiseMap UPWGNoiseMapFunctionLibrary::GenerateNoiseMap(int32 Width, int32 Height, FNoiseMapGenerationParameters GenerationParameters)
@@ -66,14 +70,25 @@ UTexture2D* UPWGNoiseMapFunctionLibrary::GenerateColoredNoiseTexture(int32 Width
 
 UTexture2D* UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(const FNoiseMap& NoiseMap,const UPWGTerrainPalette* TerrainPalette)
 {
+	return GenerateColoredTextureFromNoiseMapProfiled(NoiseMap, TerrainPalette, FTerrainProfilingContext());
+}
+
+UTexture2D* UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMapProfiled(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette, const FTerrainProfilingContext& ProfilingContext)
+{
 	if (!NoiseMap.IsValid() || !IsValid(TerrainPalette) || TerrainPalette->TerrainTypes.IsEmpty())
 	{
 		return nullptr;
 	}
 
-	FNoiseMap ColoredNoiseMap = NoiseMap;
+	FNoiseMap ColoredNoiseMap = [&NoiseMap, &ProfilingContext]()
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureNoiseMapCopy);
+		PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureNoiseMapCopy, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
 
-	ColoredNoiseMap.GenerateColors(TerrainPalette->TerrainTypes);
+		return FNoiseMap(NoiseMap);
+	}();
 
-	return ColoredNoiseMap.GenerateTexture(true);
+	ColoredNoiseMap.GenerateColors(TerrainPalette->TerrainTypes, ProfilingContext);
+
+	return ColoredNoiseMap.GenerateTexture(true, ProfilingContext);
 }

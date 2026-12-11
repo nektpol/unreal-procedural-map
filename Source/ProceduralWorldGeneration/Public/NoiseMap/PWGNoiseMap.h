@@ -9,6 +9,7 @@
 #include "PWGNoiseMap.generated.h"
 
 class UTexture2D;
+struct FTerrainProfilingContext;
 
 USTRUCT(BlueprintType)
 struct PROCEDURALWORLDGENERATION_API FNoiseMap
@@ -44,6 +45,7 @@ public:
         const ENoiseNormalizeMode InNormalizeMode = ENoiseNormalizeMode::Global);
     
     UTexture2D* GenerateTexture(bool bSRGB = false) const;
+    UTexture2D* GenerateTexture(bool bSRGB, const FTerrainProfilingContext& ProfilingContext) const;
 
     static UTexture2D* GenerateNoiseTexture(const int32 MapWidth, const int32 MapHeight,
         const FNoiseMapGenerationParameters& InGenerationParameters);
@@ -53,6 +55,7 @@ public:
 
     void GenerateColors();
     void GenerateColors(const TArray<FTerrainType>& TerrainTypes);
+    void GenerateColors(const TArray<FTerrainType>& TerrainTypes, const FTerrainProfilingContext& ProfilingContext);
 
     bool IsValid() const;
     

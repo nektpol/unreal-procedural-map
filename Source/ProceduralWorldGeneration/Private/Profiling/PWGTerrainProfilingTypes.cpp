@@ -82,6 +82,12 @@ const TCHAR* GetTerrainProfilingOperationName(ETerrainProfilingOperation Operati
 		PWG_OPERATION_NAME(PlaneMeshCreation)
 		
 		PWG_OPERATION_NAME(MemorySnapshotCreation)
+
+		PWG_OPERATION_NAME(TextureNoiseMapCopy)
+		PWG_OPERATION_NAME(TexturePalettePreparation)
+		PWG_OPERATION_NAME(TexturePixelColorGeneration)
+		PWG_OPERATION_NAME(TextureCreateTransient)
+		PWG_OPERATION_NAME(TextureResourceUpdate)
 	default:
 		return TEXT("Unknown");
 	}

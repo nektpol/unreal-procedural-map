@@ -55,6 +55,11 @@ bool FPWGHitchCorrelator::IsGameThreadWork(ETerrainProfilingOperation Operation)
 	case ETerrainProfilingOperation::MeshSubmission:
 	case ETerrainProfilingOperation::CollisionSubmission:
 	case ETerrainProfilingOperation::TextureCreation:
+	case ETerrainProfilingOperation::TextureNoiseMapCopy:
+	case ETerrainProfilingOperation::TexturePalettePreparation:
+	case ETerrainProfilingOperation::TexturePixelColorGeneration:
+	case ETerrainProfilingOperation::TextureCreateTransient:
+	case ETerrainProfilingOperation::TextureResourceUpdate:
 	case ETerrainProfilingOperation::CollisionCooking:
 	case ETerrainProfilingOperation::ChunkReset:
 	case ETerrainProfilingOperation::SurfaceEvaluation:

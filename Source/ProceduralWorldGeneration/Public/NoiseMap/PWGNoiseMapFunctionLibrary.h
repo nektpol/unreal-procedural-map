@@ -8,6 +8,7 @@
 #include "PWGNoiseMapFunctionLibrary.generated.h"
 
 class UPWGTerrainPalette;
+struct FTerrainProfilingContext;
 
 UCLASS()
 class UPWGNoiseMapFunctionLibrary : public UBlueprintFunctionLibrary
@@ -45,4 +46,7 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Procedural Generation|Noise")
 	static UTexture2D* GenerateColoredTextureFromNoiseMap(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette);
+
+	// Native-only variant carrying the chunk profiling context.
+	static UTexture2D* GenerateColoredTextureFromNoiseMapProfiled(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette, const FTerrainProfilingContext& ProfilingContext);
 };

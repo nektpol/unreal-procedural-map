@@ -14,6 +14,7 @@
 #include "Terrain/Surface/PWGTerrainTypeEvaluator.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Profiling/PWGTerrainProfilingScope.h"
+#include "Profiling/PWGTerrainProfilingContext.h"
 #include "Engine/Texture2D.h"
 #include "Components/ActorComponent.h"
 #include "Engine/World.h"
@@ -212,7 +213,12 @@ void APWGTerrainChunk::ApplyColoredTextureToMesh()
 			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
 			PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
 
-			CachedColoredTexture = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(NoiseMap, GenerationParameters.TerrainPalette);
+			FTerrainProfilingContext ProfilingContext;
+			ProfilingContext.Profiler = Profiler;
+			ProfilingContext.ChunkCoordinate = ChunkCoordinate;
+			ProfilingContext.LOD = CurrentLOD;
+
+			CachedColoredTexture = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMapProfiled(NoiseMap, GenerationParameters.TerrainPalette, ProfilingContext);
 		}
 
 		if (!IsValid(CachedColoredTexture))
@@ -249,7 +255,12 @@ void APWGTerrainChunk::ApplyGrayscaleTextureToMesh()
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
 
-		CachedGrayscaleTexture = NoiseMap.GenerateTexture();
+		FTerrainProfilingContext ProfilingContext;
+		ProfilingContext.Profiler = Profiler;
+		ProfilingContext.ChunkCoordinate = ChunkCoordinate;
+		ProfilingContext.LOD = CurrentLOD;
+
+		CachedGrayscaleTexture = NoiseMap.GenerateTexture(false, ProfilingContext);
 	}
 
 	if (IsValid(CachedGrayscaleTexture))
