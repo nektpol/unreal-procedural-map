@@ -70,6 +70,7 @@ namespace
 		case ETerrainAsyncMemoryCategory::NoiseResult: return TEXT("NoiseResult");
 		case ETerrainAsyncMemoryCategory::VisualMeshResult: return TEXT("VisualMeshResult");
 		case ETerrainAsyncMemoryCategory::CollisionResult: return TEXT("CollisionResult");
+		case ETerrainAsyncMemoryCategory::TextureUploadBuffer: return TEXT("TextureUploadBuffer");
 		default: return TEXT("Unknown");
 		}
 	}

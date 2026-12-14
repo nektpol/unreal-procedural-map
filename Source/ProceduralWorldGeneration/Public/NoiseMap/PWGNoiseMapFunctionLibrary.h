@@ -48,5 +48,5 @@ public:
 	static UTexture2D* GenerateColoredTextureFromNoiseMap(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette);
 
 	// Native-only variant carrying the chunk profiling context.
-	static UTexture2D* GenerateColoredTextureFromNoiseMapProfiled(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette, const FTerrainProfilingContext& ProfilingContext);
+	static UTexture2D* GenerateColoredTextureFromNoiseMapProfiled(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette, const FTerrainProfilingContext& ProfilingContext, UTexture2D* ReusableTexture = nullptr, bool bAllowResourceReuse = false);
 };

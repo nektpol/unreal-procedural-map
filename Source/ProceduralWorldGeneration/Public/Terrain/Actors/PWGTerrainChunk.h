@@ -82,6 +82,7 @@ public:
 	
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void Destroyed() override;
 	
 private:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components",
@@ -123,6 +124,11 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> NoiseMapMaterialInstance;
 
+	// One retained allocation per actor, independent of the current terrain content.
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UTexture2D> RetainedTextureResource;
+
+	// Content cache aliases the retained resource only while its pixels are valid.
 	// Generated textures are independent of visual mesh LOD.
 	UPROPERTY(Transient, DuplicateTransient)
 	TObjectPtr<UTexture2D> CachedColoredTexture;
@@ -148,6 +154,8 @@ private:
 	void ApplyGrayscaleTextureToMesh();
 	bool IsCachedColoredTextureValid() const;
 	void InvalidateColoredTexture();
+	void InvalidateGrayscaleTexture();
+	void SetRetainedTextureResource(UTexture2D* Texture);
 	void InvalidateGeneratedTextures(int32 LOD);
 	void InitializeMaterials();
 	

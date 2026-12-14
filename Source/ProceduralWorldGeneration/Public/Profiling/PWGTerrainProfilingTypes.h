@@ -100,6 +100,18 @@ enum class ETerrainProfilingOperation : uint8
 	TextureCreateTransient,
 	TextureResourceUpdate,
 
+	// Texture resource recycling
+	TextureContentCacheHit,
+	TextureResourceAllocation,
+	TextureResourceReuse,
+	TextureRegionUpdate,
+	TextureUploadBudgetFallback,
+	TextureResourceFallback,
+	TextureResourceRelease,
+	TextureResourceIncompatible,
+	TextureResourceNotReady,
+	TextureBackingUnavailable,
+
 	Count
 	
 };

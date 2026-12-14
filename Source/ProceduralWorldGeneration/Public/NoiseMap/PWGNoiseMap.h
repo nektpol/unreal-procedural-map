@@ -47,6 +47,10 @@ public:
     UTexture2D* GenerateTexture(bool bSRGB = false) const;
     UTexture2D* GenerateTexture(bool bSRGB, const FTerrainProfilingContext& ProfilingContext) const;
 
+    // Native chunk path: reuse a compatible non-streaming texture or allocate a replacement.
+    UTexture2D* GenerateOrUpdateTexture(bool bSRGB, const FTerrainProfilingContext& ProfilingContext, UTexture2D* ReusableTexture) const;
+    static void FlushPendingTextureUploads();
+
     static UTexture2D* GenerateNoiseTexture(const int32 MapWidth, const int32 MapHeight,
         const FNoiseMapGenerationParameters& InGenerationParameters);
     
@@ -84,6 +88,8 @@ public:
     }
 
 private:
+
+    UTexture2D* GenerateTextureInternal(bool bSRGB, const FTerrainProfilingContext& ProfilingContext, UTexture2D* ReusableTexture, bool bAllowResourceReuse) const;
 
     int32 GetIndex(const int32 X, const int32 Y) const;
     int32 GetPaddedIndex(int32 X, int32 Y) const;

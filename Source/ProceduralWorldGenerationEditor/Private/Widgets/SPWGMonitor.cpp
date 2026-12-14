@@ -162,7 +162,7 @@ namespace
 				+ SVerticalBox::Slot().FillHeight(1.f)
 				[
 					SAssignNew(ListView, SListView<FPWGDashboardRowPtr>)
-					.ListItemsSource(&VisibleRows).HeaderRow(Header).ItemHeight(24.f)
+					.ListItemsSource(&VisibleRows).HeaderRow(Header)
 					.SelectionMode(ESelectionMode::Single)
 					.OnGenerateRow_Lambda([](FPWGDashboardRowPtr Row, const TSharedRef<STableViewBase>& Owner) -> TSharedRef<ITableRow>
 					{
@@ -738,6 +738,7 @@ TSharedRef<SWidget> SPWGMonitor::BuildPage()
 			Add(TEXT("Total"),A.Total);
 			Add(TEXT("Visual mesh input"),A.GetStatistics(ETerrainAsyncMemoryCategory::VisualMeshWorkerInput)); Add(TEXT("Collision input"),A.GetStatistics(ETerrainAsyncMemoryCategory::CollisionWorkerInput));
 			Add(TEXT("Noise result"),A.GetStatistics(ETerrainAsyncMemoryCategory::NoiseResult)); Add(TEXT("Visual mesh result"),A.GetStatistics(ETerrainAsyncMemoryCategory::VisualMeshResult)); Add(TEXT("Collision result"),A.GetStatistics(ETerrainAsyncMemoryCategory::CollisionResult));
+			Add(TEXT("Texture upload buffers"), A.GetStatistics(ETerrainAsyncMemoryCategory::TextureUploadBuffer));
 			return Rows;
 		}, 215.f);
 		Note(TEXT("Async peaks cover the scheduler lifetime. Total peak is not the sum of category peaks."));
@@ -1276,6 +1277,8 @@ FString SPWGMonitor::BuildAsyncMemoryStatisticsText() const
 	AppendCategory(TEXT("Generated visual mesh results"), ETerrainAsyncMemoryCategory::VisualMeshResult);
 
 	AppendCategory(TEXT("Generated collision results"), ETerrainAsyncMemoryCategory::CollisionResult);
+
+	AppendCategory(TEXT("Texture upload buffers"), ETerrainAsyncMemoryCategory::TextureUploadBuffer);
 
 	Text += TEXT("Async peaks cover the scheduler lifetime.\n");
 

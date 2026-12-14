@@ -2,6 +2,7 @@
 
 #include "ProceduralWorldGeneration.h"
 #include "Debug/PWGTerrainDebugCommands.h"
+#include "NoiseMap/PWGNoiseMap.h"
 
 #define LOCTEXT_NAMESPACE "FProceduralWorldGenerationModule"
 
@@ -12,6 +13,7 @@ void FProceduralWorldGenerationModule::StartupModule()
 
 void FProceduralWorldGenerationModule::ShutdownModule()
 {
+	FNoiseMap::FlushPendingTextureUploads();
 	FPWGTerrainDebugCommands::Unregister();
 }
 

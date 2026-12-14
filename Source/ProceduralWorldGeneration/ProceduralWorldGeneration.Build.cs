@@ -24,6 +24,8 @@ public class ProceduralWorldGeneration : ModuleRules
 			{
 				"Slate",
 				"SlateCore",
+				"RHI",
+				"RenderCore",
 			}
 			);
 	}

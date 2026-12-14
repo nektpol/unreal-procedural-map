@@ -1632,6 +1632,8 @@ void APWGTerrainManager::PrintMemoryStatistics() const
 
 	LogAsyncMemory(TEXT("Collision results"), ETerrainAsyncMemoryCategory::CollisionResult);
 
+	LogAsyncMemory(TEXT("Texture upload buffers"), ETerrainAsyncMemoryCategory::TextureUploadBuffer);
+
 	UE_LOG(LogTemp, Display, TEXT(""));
 
 	LogMemoryEntry(TEXT("Resident measured allocations"), Snapshot.GetTotalResidentMeasuredBytes());

@@ -101,15 +101,15 @@ void APWGTerrainChunk::GenerateChunk()
 	case ENoiseDrawType::Grayscale:
 		if (IsValid(NoiseMapMaterialInstance))
 		{
-			GeneratePlane();
 			ApplyGrayscaleTextureToMesh();
+			GeneratePlane();
 		}
 		break;
 
 	case ENoiseDrawType::Color:
-		GeneratePlane();
-
 		ApplyColoredTextureToMesh();
+
+		GeneratePlane();
 
 		break;
 
@@ -208,6 +208,7 @@ void APWGTerrainChunk::ApplyColoredTextureToMesh()
 	if (!IsCachedColoredTextureValid())
 	{
 		InvalidateColoredTexture();
+		InvalidateGrayscaleTexture();
 
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
@@ -218,7 +219,16 @@ void APWGTerrainChunk::ApplyColoredTextureToMesh()
 			ProfilingContext.ChunkCoordinate = ChunkCoordinate;
 			ProfilingContext.LOD = CurrentLOD;
 
-			CachedColoredTexture = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMapProfiled(NoiseMap, GenerationParameters.TerrainPalette, ProfilingContext);
+			if (const auto Scheduler = GenerationScheduler.Pin())
+			{
+				ProfilingContext.MemoryTracker = Scheduler->GetMemoryTracker();
+			}
+
+			CachedColoredTexture = UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMapProfiled(NoiseMap, GenerationParameters.TerrainPalette, ProfilingContext, RetainedTextureResource.Get(), true);
+			if (IsValid(CachedColoredTexture))
+			{
+				SetRetainedTextureResource(CachedColoredTexture.Get());
+			}
 		}
 
 		if (!IsValid(CachedColoredTexture))
@@ -236,6 +246,11 @@ void APWGTerrainChunk::ApplyColoredTextureToMesh()
 			CachedTerrainPaletteEntries.Emplace(TerrainType.HeightThreshold, TerrainType.Color);
 		}
 	}
+	else
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureContentCacheHit);
+		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureContentCacheHit, ChunkCoordinate, CurrentLOD, 0);
+	}
 
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureMaterialAssignment);
@@ -250,8 +265,15 @@ void APWGTerrainChunk::ApplyGrayscaleTextureToMesh()
 {
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
 
+	if (!IsValid(NoiseMapMaterialInstance))
+	{
+		return;
+	}
+
 	if (!IsValid(CachedGrayscaleTexture))
 	{
+		InvalidateColoredTexture();
+		InvalidateGrayscaleTexture();
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureCreation);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureCreation, ChunkCoordinate, CurrentLOD, 0);
 
@@ -260,7 +282,21 @@ void APWGTerrainChunk::ApplyGrayscaleTextureToMesh()
 		ProfilingContext.ChunkCoordinate = ChunkCoordinate;
 		ProfilingContext.LOD = CurrentLOD;
 
-		CachedGrayscaleTexture = NoiseMap.GenerateTexture(false, ProfilingContext);
+		if (const auto Scheduler = GenerationScheduler.Pin())
+		{
+			ProfilingContext.MemoryTracker = Scheduler->GetMemoryTracker();
+		}
+
+		CachedGrayscaleTexture = NoiseMap.GenerateOrUpdateTexture(false, ProfilingContext, RetainedTextureResource.Get());
+		if (IsValid(CachedGrayscaleTexture))
+		{
+			SetRetainedTextureResource(CachedGrayscaleTexture.Get());
+		}
+	}
+	else
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureContentCacheHit);
+		PWG_PROFILE_CHUNK_SCOPE(Profiler, TextureContentCacheHit, ChunkCoordinate, CurrentLOD, 0);
 	}
 
 	if (IsValid(CachedGrayscaleTexture))
@@ -323,18 +359,41 @@ void APWGTerrainChunk::InvalidateColoredTexture()
 	}
 }
 
-void APWGTerrainChunk::InvalidateGeneratedTextures(int32 LOD)
+void APWGTerrainChunk::InvalidateGrayscaleTexture()
 {
-	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkTextureRelease);
-	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkTextureRelease, ChunkCoordinate, LOD, 0);
-
-	InvalidateColoredTexture();
 	CachedGrayscaleTexture = nullptr;
 
 	if (IsValid(NoiseMapMaterialInstance))
 	{
 		NoiseMapMaterialInstance->SetTextureParameterValue(TEXT("Texture"), nullptr);
 	}
+}
+
+void APWGTerrainChunk::InvalidateGeneratedTextures(int32 LOD)
+{
+	// Preserve the legacy scope for comparison: this now releases content references only.
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkTextureRelease);
+	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkTextureRelease, ChunkCoordinate, LOD, 0);
+
+	InvalidateColoredTexture();
+	InvalidateGrayscaleTexture();
+}
+
+void APWGTerrainChunk::SetRetainedTextureResource(UTexture2D* Texture)
+{
+	if (RetainedTextureResource.Get() == Texture)
+	{
+		return;
+	}
+
+	if (RetainedTextureResource)
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureResourceRelease);
+		PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), TextureResourceRelease, ChunkCoordinate, CurrentLOD, 0);
+		RetainedTextureResource = nullptr;
+	}
+
+	RetainedTextureResource = Texture;
 }
 
 void APWGTerrainChunk::InitializeMaterials()
@@ -638,10 +697,23 @@ void APWGTerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 	InvalidateGenerationRequests();
 	InvalidateGeneratedTextures(CurrentLOD);
+	SetRetainedTextureResource(nullptr);
 
 	GenerationScheduler.Reset();
 
 	Super::EndPlay(EndPlayReason);
+}
+
+void APWGTerrainChunk::Destroyed()
+{
+	// Editor-world destruction can happen without EndPlay.
+	if (RetainedTextureResource || CachedColoredTexture || CachedGrayscaleTexture)
+	{
+		InvalidateGeneratedTextures(CurrentLOD);
+		SetRetainedTextureResource(nullptr);
+	}
+
+	Super::Destroyed();
 }
 
 void APWGTerrainChunk::RequestNoiseMap()
@@ -788,6 +860,11 @@ ETerrainRequestOutcome APWGTerrainChunk::OnMeshDataReceived(const FTerrainMeshDa
 		return ETerrainRequestOutcome::InvalidGeneratedData;
 	}
 
+	CurrentLOD = CompletedLOD;
+
+	// Queue the current texture contents before publishing the new mesh to the renderer.
+	ApplyColoredTextureToMesh();
+
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_VisualMeshSectionCreation);
 		PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), VisualMeshSectionCreation, ChunkCoordinate, CompletedLOD, 0);
@@ -802,10 +879,6 @@ ETerrainRequestOutcome APWGTerrainChunk::OnMeshDataReceived(const FTerrainMeshDa
 			MeshData.GetTangents(),
 			false);
 	}
-
-	CurrentLOD = CompletedLOD;
-
-	ApplyColoredTextureToMesh();
 
 	return ETerrainRequestOutcome::Applied;
 }
@@ -1085,6 +1158,7 @@ void APWGTerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryDa
 
 	TArray<const UTexture2D*, TInlineAllocator<5>> Textures;
 
+	Textures.AddUnique(RetainedTextureResource.Get());
 	Textures.AddUnique(CachedColoredTexture.Get());
 	Textures.AddUnique(CachedGrayscaleTexture.Get());
 

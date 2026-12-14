@@ -60,6 +60,16 @@ bool FPWGHitchCorrelator::IsGameThreadWork(ETerrainProfilingOperation Operation)
 	case ETerrainProfilingOperation::TexturePixelColorGeneration:
 	case ETerrainProfilingOperation::TextureCreateTransient:
 	case ETerrainProfilingOperation::TextureResourceUpdate:
+	case ETerrainProfilingOperation::TextureContentCacheHit:
+	case ETerrainProfilingOperation::TextureResourceAllocation:
+	case ETerrainProfilingOperation::TextureResourceReuse:
+	case ETerrainProfilingOperation::TextureRegionUpdate:
+	case ETerrainProfilingOperation::TextureUploadBudgetFallback:
+	case ETerrainProfilingOperation::TextureResourceFallback:
+	case ETerrainProfilingOperation::TextureResourceRelease:
+	case ETerrainProfilingOperation::TextureResourceIncompatible:
+	case ETerrainProfilingOperation::TextureResourceNotReady:
+	case ETerrainProfilingOperation::TextureBackingUnavailable:
 	case ETerrainProfilingOperation::CollisionCooking:
 	case ETerrainProfilingOperation::ChunkReset:
 	case ETerrainProfilingOperation::SurfaceEvaluation:

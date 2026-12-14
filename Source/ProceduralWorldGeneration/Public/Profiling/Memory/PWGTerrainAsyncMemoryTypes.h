@@ -12,6 +12,7 @@ enum class ETerrainAsyncMemoryCategory : uint8
 	NoiseResult,
 	VisualMeshResult,
 	CollisionResult,
+	TextureUploadBuffer,
 
 	Count
 };

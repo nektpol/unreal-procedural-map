@@ -73,7 +73,7 @@ UTexture2D* UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMap(cons
 	return GenerateColoredTextureFromNoiseMapProfiled(NoiseMap, TerrainPalette, FTerrainProfilingContext());
 }
 
-UTexture2D* UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMapProfiled(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette, const FTerrainProfilingContext& ProfilingContext)
+UTexture2D* UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMapProfiled(const FNoiseMap& NoiseMap, const UPWGTerrainPalette* TerrainPalette, const FTerrainProfilingContext& ProfilingContext, UTexture2D* ReusableTexture, bool bAllowResourceReuse)
 {
 	if (!NoiseMap.IsValid() || !IsValid(TerrainPalette) || TerrainPalette->TerrainTypes.IsEmpty())
 	{
@@ -90,5 +90,7 @@ UTexture2D* UPWGNoiseMapFunctionLibrary::GenerateColoredTextureFromNoiseMapProfi
 
 	ColoredNoiseMap.GenerateColors(TerrainPalette->TerrainTypes, ProfilingContext);
 
-	return ColoredNoiseMap.GenerateTexture(true, ProfilingContext);
+	return bAllowResourceReuse
+		? ColoredNoiseMap.GenerateOrUpdateTexture(true, ProfilingContext, ReusableTexture)
+		: ColoredNoiseMap.GenerateTexture(true, ProfilingContext);
 }

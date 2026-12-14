@@ -88,6 +88,16 @@ const TCHAR* GetTerrainProfilingOperationName(ETerrainProfilingOperation Operati
 		PWG_OPERATION_NAME(TexturePixelColorGeneration)
 		PWG_OPERATION_NAME(TextureCreateTransient)
 		PWG_OPERATION_NAME(TextureResourceUpdate)
+		PWG_OPERATION_NAME(TextureContentCacheHit)
+		PWG_OPERATION_NAME(TextureResourceAllocation)
+		PWG_OPERATION_NAME(TextureResourceReuse)
+		PWG_OPERATION_NAME(TextureRegionUpdate)
+		PWG_OPERATION_NAME(TextureUploadBudgetFallback)
+		PWG_OPERATION_NAME(TextureResourceFallback)
+		PWG_OPERATION_NAME(TextureResourceRelease)
+		PWG_OPERATION_NAME(TextureResourceIncompatible)
+		PWG_OPERATION_NAME(TextureResourceNotReady)
+		PWG_OPERATION_NAME(TextureBackingUnavailable)
 	default:
 		return TEXT("Unknown");
 	}

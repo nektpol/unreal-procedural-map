@@ -11,6 +11,167 @@
 #include "Engine/Texture2D.h"
 #include "Math/RandomStream.h"
 #include "NoiseMap/PWGTerrainNoiseSampler.h"
+#include "Profiling/Memory/PWGTerrainTrackedPayload.h"
+#include "Misc/ScopeLock.h"
+#include "RHI.h"
+#include "RenderingThread.h"
+#include "TextureResource.h"
+#include "Serialization/BulkData.h"
+
+namespace
+{
+	// Process-wide cap on PWG-owned region-upload pixel buffers, independent of recording state.
+	constexpr uint64 MaxPendingTextureUploadBytes = 16ull * 1024ull * 1024ull;
+	constexpr uint32 MaxPendingTextureUploads = 128;
+
+	class FPWGTextureUploadBudget
+	{
+	public:
+		bool TryReserve(uint64 Bytes)
+		{
+			FScopeLock Lock(&Mutex);
+			if (PendingUploads >= MaxPendingTextureUploads || Bytes > MaxPendingTextureUploadBytes - PendingBytes)
+			{
+				return false;
+			}
+
+			PendingBytes += Bytes;
+			++PendingUploads;
+			return true;
+		}
+
+		void Release(uint64 Bytes)
+		{
+			FScopeLock Lock(&Mutex);
+			check(PendingBytes >= Bytes && PendingUploads > 0);
+			PendingBytes -= Bytes;
+			--PendingUploads;
+		}
+
+		uint64 GetPendingBytes() const
+		{
+			FScopeLock Lock(&Mutex);
+			return PendingBytes;
+		}
+
+	private:
+		mutable FCriticalSection Mutex;
+		uint64 PendingBytes = 0;
+		uint32 PendingUploads = 0;
+	};
+
+	TSharedRef<FPWGTextureUploadBudget, ESPMode::ThreadSafe> GetTextureUploadBudget()
+	{
+		static const TSharedRef<FPWGTextureUploadBudget, ESPMode::ThreadSafe> Budget = MakeShared<FPWGTextureUploadBudget, ESPMode::ThreadSafe>();
+		return Budget;
+	}
+
+	// The cleanup functor owns this payload until Unreal has consumed its source data.
+	// Do not capture a chunk, its NoiseMap, a MID, or a UObject in that functor.
+	class FPWGTextureUploadPayload
+	{
+	public:
+		FPWGTextureUploadPayload(const TSharedRef<FPWGTextureUploadBudget, ESPMode::ThreadSafe>& InBudget, uint64 InBytes, int32 Width, int32 Height, const FColor* Colors, const FTerrainAsyncMemoryTrackerPtr& MemoryTracker)
+			: Region(0, 0, 0, 0, Width, Height), Budget(InBudget), Bytes(InBytes)
+		{
+			Pixels = static_cast<uint8*>(FMemory::Malloc(static_cast<SIZE_T>(Bytes)));
+			FMemory::Memcpy(Pixels, Colors, static_cast<SIZE_T>(Bytes));
+			MemoryLease.Register(MemoryTracker, ETerrainAsyncMemoryCategory::TextureUploadBuffer, Bytes);
+		}
+
+		~FPWGTextureUploadPayload()
+		{
+			FMemory::Free(Pixels);
+			MemoryLease.Release();
+			Budget->Release(Bytes);
+		}
+
+		FPWGTextureUploadPayload(const FPWGTextureUploadPayload&) = delete;
+		FPWGTextureUploadPayload& operator=(const FPWGTextureUploadPayload&) = delete;
+
+		FUpdateTextureRegion2D Region;
+		uint8* Pixels = nullptr;
+
+	private:
+		TSharedRef<FPWGTextureUploadBudget, ESPMode::ThreadSafe> Budget;
+		uint64 Bytes;
+		FPWGTerrainPayloadMemoryLease MemoryLease;
+	};
+
+	bool IsCompatibleTexture(UTexture2D* Texture, int32 Width, int32 Height, bool bSRGB)
+	{
+		if (!IsValid(Texture) || !Texture->HasAnyFlags(RF_Transient) || !Texture->NeverStream || Texture->SRGB != bSRGB || Texture->Filter != TF_Nearest || Texture->AddressX != TA_Clamp || Texture->AddressY != TA_Clamp)
+		{
+			return false;
+		}
+
+		const FTexturePlatformData* PlatformData = Texture->GetPlatformData();
+		return PlatformData && PlatformData->SizeX == Width && PlatformData->SizeY == Height && PlatformData->PixelFormat == PF_B8G8R8A8 && PlatformData->Mips.Num() == 1;
+	}
+
+	bool TryUpdateTextureResource(UTexture2D* Texture, int32 Width, int32 Height, const TArray<FColor>& Colors, const FTerrainProfilingContext& ProfilingContext)
+	{
+		check(IsInGameThread());
+
+		// UpdateTextureRegions requires a live, initialized, non-virtual resource.
+		const FTextureResource* Resource = Texture->GetResource();
+		if (!Resource || !Resource->GetTexture2DResource() || Resource->IsProxy() || Texture->HasPendingInitOrStreaming() || Texture->IsStreamable() || Texture->IsCurrentlyVirtualTextured())
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureResourceNotReady);
+			PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureResourceNotReady, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+			return false;
+		}
+
+		const uint64 Bytes = static_cast<uint64>(Colors.Num()) * sizeof(FColor);
+		auto& BulkData = Texture->GetPlatformData()->Mips[0].BulkData;
+
+		// Keep the CPU mip consistent with the uploaded pixels if Unreal rebuilds the resource.
+		// Do not trigger disk IO or lock an absent/locked payload; use the original allocation path instead.
+		if (!BulkData.IsBulkDataLoaded() || BulkData.IsLocked() || BulkData.IsDataMemoryMapped() || BulkData.GetBulkDataSize() != static_cast<int64>(Bytes))
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureBackingUnavailable);
+			PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureBackingUnavailable, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+			return false;
+		}
+
+		const auto Budget = GetTextureUploadBudget();
+		if (!Budget->TryReserve(Bytes))
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureUploadBudgetFallback);
+			PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureUploadBudgetFallback, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+			return false;
+		}
+
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureRegionUpdate);
+		PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureRegionUpdate, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+
+		const auto Upload = MakeShared<FPWGTextureUploadPayload, ESPMode::ThreadSafe>(Budget, Bytes, Width, Height, Colors.GetData(), ProfilingContext.MemoryTracker);
+
+		void* MipData = BulkData.Lock(LOCK_READ_WRITE);
+		if (!MipData)
+		{
+			BulkData.Unlock();
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureBackingUnavailable);
+			PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureBackingUnavailable, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+			return false;
+		}
+
+		FMemory::Memcpy(MipData, Upload->Pixels, static_cast<SIZE_T>(Bytes));
+		BulkData.Unlock();
+
+		// This is an ordered render-command submission, not a blocking GPU upload.
+		// Shared ownership also releases the buffer if the engine does not retain the functor.
+		Texture->UpdateTextureRegions(0, 1, &Upload->Region, static_cast<uint32>(Width) * static_cast<uint32>(sizeof(FColor)), static_cast<uint32>(sizeof(FColor)), Upload->Pixels,
+			[Upload](uint8*, const FUpdateTextureRegion2D*)
+			{
+				// Lifetime is tied to the engine's cleanup functor, not to the current chunk assignment.
+				(void)Upload;
+			});
+
+		return true;
+	}
+}
+
 
 FNoiseMap::FNoiseMap(const int32 InWidth, const int32 InHeight, FNoiseMapGenerationParameters InGenerationParameters)
 {
@@ -127,10 +288,51 @@ UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB) const
 
 UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB, const FTerrainProfilingContext& ProfilingContext) const
 {
+	return GenerateTextureInternal(bSRGB, ProfilingContext, nullptr, false);
+}
+
+UTexture2D* FNoiseMap::GenerateOrUpdateTexture(bool bSRGB, const FTerrainProfilingContext& ProfilingContext, UTexture2D* ReusableTexture) const
+{
+	return GenerateTextureInternal(bSRGB, ProfilingContext, ReusableTexture, true);
+}
+
+void FNoiseMap::FlushPendingTextureUploads()
+{
+	check(IsInGameThread());
+	if (GetTextureUploadBudget()->GetPendingBytes() > 0)
+	{
+		// Only at module shutdown. Never flush the renderer during chunk recycling.
+		FlushRenderingCommands();
+		ensureMsgf(GetTextureUploadBudget()->GetPendingBytes() == 0, TEXT("PWG texture upload buffers remain at module shutdown"));
+	}
+}
+
+UTexture2D* FNoiseMap::GenerateTextureInternal(bool bSRGB, const FTerrainProfilingContext& ProfilingContext, UTexture2D* ReusableTexture, bool bAllowResourceReuse) const
+{
 	if (!IsValid() || !IsInGameThread())
 	{
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GenerateTexture - Invalid noise map or not in game thread"));
 		return nullptr;
+	}
+
+	if (bAllowResourceReuse && ::IsValid(ReusableTexture))
+	{
+		if (!IsCompatibleTexture(ReusableTexture, Width, Height, bSRGB))
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureResourceIncompatible);
+			PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureResourceIncompatible, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+		}
+		else if (TryUpdateTextureResource(ReusableTexture, Width, Height, Colors, ProfilingContext))
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureResourceReuse);
+			PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureResourceReuse, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+			return ReusableTexture;
+		}
+
+		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureResourceFallback);
+			PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureResourceFallback, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
+		}
 	}
 
 	const TConstArrayView64<uint8> ImageData(reinterpret_cast<const uint8*>(Colors.GetData()),static_cast<int64>(Colors.Num()) * sizeof(FColor));
@@ -148,6 +350,19 @@ UTexture2D* FNoiseMap::GenerateTexture(bool bSRGB, const FTerrainProfilingContex
 	{
 		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("NoiseMap::GenerateTexture - Failed to create texture"));
 		return nullptr;
+	}
+
+	if (bAllowResourceReuse)
+	{
+		// Single-mip runtime texture: streaming must not overwrite subsequent region updates.
+		Texture->NeverStream = true;
+		// Retain the CPU mip so a later resource recreation can use current pixel data.
+		if (FTexturePlatformData* PlatformData = Texture->GetPlatformData(); PlatformData && PlatformData->Mips.Num() == 1)
+		{
+			PlatformData->Mips[0].BulkData.ClearBulkDataFlags(BULKDATA_SingleUse);
+		}
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TextureResourceAllocation);
+		PWG_PROFILE_CHUNK_SCOPE(ProfilingContext.Profiler, TextureResourceAllocation, ProfilingContext.ChunkCoordinate, ProfilingContext.LOD, ProfilingContext.RequestID);
 	}
 
 	Texture->SRGB = bSRGB;
