@@ -10,6 +10,7 @@ class PROCEDURALWORLDGENERATION_API FPWGTerrainNoiseSampler
 public:
 	explicit FPWGTerrainNoiseSampler(const FNoiseMapGenerationParameters& InParameters);
 
+	// Raw base noise (legacy semantics); regional elevation is available through SampleNormalized.
 	float SampleRaw(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const;
 
 	float SampleNormalized(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const;
@@ -27,10 +28,24 @@ private:
 		float Frequency = 1.f;
 	};
 
-	TArray<FOctaveData> OctaveData;
+	struct FNoiseLayer
+	{
+		TArray<FOctaveData> OctaveData;
+		double InvScale = 1.0;
+		float MaxPossibleHeight = 0.f;
+		float InvNormalizationRange = 0.f;
 
-	double InvScale = 1.0;
+		void Initialize(int32 Seed, float Scale, int32 Octaves, float Persistence, float Lacunarity, const FVector2D& Offset);
+		float SampleRaw(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const;
+		float NormalizeValue(float RawValue) const;
+		float SampleNormalized(int32 X, int32 Y, int32 MapWidth, int32 MapHeight) const;
+		bool IsValid() const;
+	};
 
-	float MaxPossibleHeight = 0.f;
-	float InvNormalizationRange = 0.f;
+	FNoiseLayer BaseLayer;
+	FNoiseLayer MountainRegionLayer;
+	FNoiseLayer MountainShapeLayer;
+	FNoiseLayer BasinRegionLayer;
+	FPWGRegionalTerrainParameters RegionalParameters;
+	bool bUseRegionalTerrain = false;
 };

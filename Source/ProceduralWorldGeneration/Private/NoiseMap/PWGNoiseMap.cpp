@@ -255,7 +255,9 @@ FNoiseMap FNoiseMap::GenerateNoiseMap(int32 MapWidth, int32 MapHeight, const FNo
 		return FNoiseMap();
 	}
 
-	const bool bGlobalNormalization = InNormalizeMode == ENoiseNormalizeMode::Global;
+	// Regional samples are already normalized elevations. Local normalization would
+	// destroy world-space continuity and disagree with procedural surface queries.
+	const bool bGlobalNormalization = InNormalizeMode == ENoiseNormalizeMode::Global || NoiseMap.GenerationParameters.bUseRegionalTerrain;
 
 	for (int32 Y = -Padding; Y < MapHeight + Padding; Y++)
 	{

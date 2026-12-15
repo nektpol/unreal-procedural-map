@@ -14,6 +14,12 @@ float FPWGTerrainHeightEvaluator::EvaluateSampleHeight(const FNoiseMap& NoiseMap
 {
 	const float NoiseValue = NoiseMap.Value(X, Y);
 
+	// Regional generation already encodes the final normalized elevation.
+	if (NoiseMap.GetGenerationParameters().bUseRegionalTerrain)
+	{
+		return NoiseValue * HeightMultiplier;
+	}
+
 	return EvaluateHeight(NoiseValue, HeightMultiplier, HeightCurve);
 }
 
