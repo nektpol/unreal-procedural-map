@@ -113,6 +113,14 @@ private:
 		meta = (AllowPrivateAccess = "true", ToolTip = "Grid coordinate assigned to this chunk by the terrain manager."))
 	FIntPoint ChunkCoordinate = FIntPoint::ZeroValue;
 	
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UProceduralMeshComponent> WaterMesh;
+
+	bool bHasWater = false;
+	double WaterPlaneSize = 0.0;
+	void ResetWater();
+	void UpdateWater(const FTerrainMeshData& MeshData);
+
 	uint64 GenerationID = 0;
 	
 	int32 CurrentLOD = INDEX_NONE;

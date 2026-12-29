@@ -20,6 +20,8 @@
 #include "Engine/World.h"
 
 
+static void CreatePWGFlatSection(UProceduralMeshComponent* Target, double HalfSize);
+
 APWGTerrainChunk::APWGTerrainChunk()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -34,6 +36,15 @@ APWGTerrainChunk::APWGTerrainChunk()
 	TerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	TerrainMesh->SetVisibleInRayTracing(false);
 	
+	WaterMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("WaterMesh"));
+	WaterMesh->SetupAttachment(TerrainMesh);
+	WaterMesh->SetVisibility(false);
+	WaterMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WaterMesh->SetGenerateOverlapEvents(false);
+	WaterMesh->SetCanEverAffectNavigation(false);
+	WaterMesh->SetCastShadow(false);
+	WaterMesh->SetVisibleInRayTracing(false);
+
 	CollisionMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("CollisionMesh"));
 	CollisionMesh->SetupAttachment(TerrainMesh);
 
@@ -61,6 +72,7 @@ void APWGTerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGe
 	InvalidateGenerationRequests();
 	InvalidateGeneratedTextures(CurrentLOD);
 
+	ResetWater();
 	GenerationParameters = InGenerationParameters;
 
 	{
@@ -150,6 +162,7 @@ void APWGTerrainChunk::ResetChunk()
 	}
 
 	SetChunkVisible(false);
+	ResetWater();
 
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkCollisionStateUpdate);
@@ -444,6 +457,58 @@ void APWGTerrainChunk::GeneratePlane()
 
 	const double HalfSize = GenerationParameters.GetChunkWorldSize() * 0.5;
 
+	CreatePWGFlatSection(TerrainMesh, HalfSize);
+}
+
+void APWGTerrainChunk::ResetWater()
+{
+	bHasWater = false;
+	WaterMesh->SetVisibility(false);
+	WaterMesh->SetMaterial(0, nullptr);
+	// Keep the single quad for reuse across assignments.
+}
+
+void APWGTerrainChunk::UpdateWater(const FTerrainMeshData& MeshData)
+{
+	const double Size = GenerationParameters.GetChunkWorldSize();
+	const float Level = GenerationParameters.WaterLevel;
+	bHasWater = false;
+	if (GenerationParameters.DrawType == ENoiseDrawType::Mesh &&
+		IsValid(GenerationParameters.WaterSurfaceMaterial.Get()) &&
+		FMath::IsFinite(Level) && FMath::IsFinite(Size) && Size > 0.0)
+	{
+		if (IsValid(TerrainMaterialInstance))
+		{
+			TerrainMaterialInstance->SetScalarParameterValue(TEXT("WaterLevel"), Level);
+			TerrainMaterialInstance->SetScalarParameterValue(TEXT("TerrainBaseZ"), static_cast<float>(GetActorLocation().Z));
+		}
+
+		// Check the accepted visual LOD in local space, including its boundary.
+		for (const FVector& Vertex : MeshData.GetVertices())
+		{
+			if (Vertex.Z < Level)
+			{
+				bHasWater = true;
+				break;
+			}
+		}
+	}
+
+	if (bHasWater)
+	{
+		if (WaterPlaneSize != Size || WaterMesh->GetNumSections() == 0)
+		{
+			CreatePWGFlatSection(WaterMesh, Size * 0.5);
+			WaterPlaneSize = Size;
+		}
+		WaterMesh->SetRelativeLocation(FVector(0, 0, Level));
+		WaterMesh->SetMaterial(0, GenerationParameters.WaterSurfaceMaterial.Get());
+	}
+	WaterMesh->SetVisibility(bHasWater && IsChunkVisible());
+}
+
+static void CreatePWGFlatSection(UProceduralMeshComponent* Target, double HalfSize)
+{
 	const TArray<FVector> Vertices = {
 		FVector(-HalfSize, HalfSize, 0),
 		FVector(HalfSize, HalfSize, 0),
@@ -471,7 +536,7 @@ void APWGTerrainChunk::GeneratePlane()
 
 	Tangents.Init(FProcMeshTangent(FVector::ForwardVector, true), 4);
 
-	TerrainMesh->CreateMeshSection(
+	Target->CreateMeshSection(
 		0,
 		Vertices,
 		Triangles,
@@ -514,6 +579,7 @@ void APWGTerrainChunk::SetChunkVisible(bool bVisible)
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkVisibilityTransition, ChunkCoordinate, CurrentLOD, 0);
 
 	TerrainMesh->SetVisibility(bVisible);
+	WaterMesh->SetVisibility(bVisible && bHasWater);
 
 	if (bVisible && NoiseMap.IsValid())
 	{
@@ -879,6 +945,8 @@ ETerrainRequestOutcome APWGTerrainChunk::OnMeshDataReceived(const FTerrainMeshDa
 			MeshData.GetTangents(),
 			false);
 	}
+
+	UpdateWater(MeshData);
 
 	return ETerrainRequestOutcome::Applied;
 }

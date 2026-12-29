@@ -6,6 +6,7 @@
 #include "Curves/RichCurve.h"
 #include "PWGChunkGenerationParameters.generated.h"
 
+class UMaterialInterface;
 class UPWGTerrainPalette;
 
 USTRUCT(BlueprintType)
@@ -73,6 +74,14 @@ struct FChunkGenerationParameters
 	UPROPERTY()
 	FRichCurve HeightCurve;
 	
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water",
+		meta = (ToolTip = "Assign a surface material to enable horizontal water planes in mesh mode. Clear to disable."))
+	TObjectPtr<UMaterialInterface> WaterSurfaceMaterial = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water",
+		meta = (ToolTip = "Water height in centimeters above the chunk origin, after terrain scaling."))
+	float WaterLevel = 1000.f;
+
 	float GetScaledCellSize() const
 	{
 		return CellSize * GlobalScale;
