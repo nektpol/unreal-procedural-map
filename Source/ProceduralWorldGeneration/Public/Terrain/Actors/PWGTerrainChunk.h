@@ -17,12 +17,38 @@
 
 class UProceduralMeshComponent;
 class UPWGTerrainPalette;
+class UPWGFoliageComponent;
 class UTexture2D;
+
+/** Reusable distance batches for one decorative layer on a streamed chunk. */
+USTRUCT()
+struct FPWGGrassLayer
+{
+	GENERATED_BODY()
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPWGFoliageDefinition> Definition;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPWGFoliageComponent> FarBatch;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPWGFoliageComponent> MediumBatch;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPWGFoliageComponent> NearBatch;
+
+	uint32 SeedSalt = 0;
+	bool bInRange = false;
+
+	void Clear();
+};
 
 UCLASS()
 class PROCEDURALWORLDGENERATION_API APWGTerrainChunk : public AActor
 {
 	GENERATED_BODY()
+	friend class FPWGGrassLayersTest;
 	
 public:	
 
@@ -41,6 +67,9 @@ public:
 	void SetChunkVisible(bool bVisible);
 	bool IsChunkVisible() const;
 	
+	/** Refresh grass range from the viewer's squared XY distance to this chunk. */
+	void SetGrassDistanceSquared(double DistanceSquared);
+
 	void SetLOD(int32 NewLOD);
 
 	int32 GetCurrentLOD() const { return CurrentLOD; }
@@ -115,6 +144,27 @@ private:
 	
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UProceduralMeshComponent> WaterMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPWGFoliageComponent> Grass;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UPWGFoliageComponent> GrassMedium;
+
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UPWGFoliageComponent> GrassNear;
+
+	/** Clear every distance batch before reuse or removal. */
+	void ResetAllGrass();
+
+	UPROPERTY(Transient)
+	TArray<FPWGGrassLayer> GrassLayers;
+
+	void ConfigureGrassLayers();
+	void RefreshGrassLayer(FPWGGrassLayer& Layer);
+
+	/** Rebuild only from a published mesh, or clear when hidden or out of range. */
+	void RefreshGrass();
 
 	bool bHasWater = false;
 	double WaterPlaneSize = 0.0;

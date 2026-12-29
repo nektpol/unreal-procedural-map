@@ -6,6 +6,7 @@
 #include "Curves/RichCurve.h"
 #include "PWGChunkGenerationParameters.generated.h"
 
+class UPWGFoliageDefinition;
 class UMaterialInterface;
 class UPWGTerrainPalette;
 
@@ -81,6 +82,14 @@ struct FChunkGenerationParameters
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Water",
 		meta = (ToolTip = "Water height in centimeters above the chunk origin, after terrain scaling."))
 	float WaterLevel = 1000.f;
+
+	/** Optional base grass. Its placement is independent of additional layers. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Foliage")
+	TObjectPtr<UPWGFoliageDefinition> GrassDefinition = nullptr;
+
+	/** Additional decorative grasses and wildflowers. Empty and repeated assets are ignored. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Foliage")
+	TArray<TObjectPtr<UPWGFoliageDefinition>> AdditionalGrassDefinitions;
 
 	float GetScaledCellSize() const
 	{

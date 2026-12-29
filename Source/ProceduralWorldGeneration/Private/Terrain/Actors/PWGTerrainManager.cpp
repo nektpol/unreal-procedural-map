@@ -495,6 +495,7 @@ void APWGTerrainManager::UpdateChunkVisibility()
 
 		Chunk->SetChunkVisible(bNeedsVisual);
 		Chunk->SetLOD(DesiredLOD);
+		Chunk->SetGrassDistanceSquared(DistanceSquared);
 		Chunk->SetCollisionRequired(bNeedsCollision);
 	}
 }

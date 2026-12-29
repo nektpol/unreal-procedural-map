@@ -4,6 +4,9 @@
 #include "Terrain/Actors/PWGTerrainChunk.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
+#include "Terrain/Foliage/PWGFoliageComponent.h"
+#include "Terrain/Foliage/PWGFoliageDefinition.h"
+#include "Misc/Crc.h"
 #include "PWGLogCategories.h"
 #include "ProceduralMeshComponent.h"
 #include "NoiseMap/PWGNoiseMapFunctionLibrary.h"
@@ -16,6 +19,7 @@
 #include "Profiling/PWGTerrainProfilingScope.h"
 #include "Profiling/PWGTerrainProfilingContext.h"
 #include "Engine/Texture2D.h"
+#include "Engine/StaticMesh.h"
 #include "Components/ActorComponent.h"
 #include "Engine/World.h"
 
@@ -36,6 +40,13 @@ APWGTerrainChunk::APWGTerrainChunk()
 	TerrainMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	TerrainMesh->SetVisibleInRayTracing(false);
 	
+	Grass = CreateDefaultSubobject<UPWGFoliageComponent>(TEXT("Grass"));
+	Grass->SetupAttachment(TerrainMesh);
+	GrassMedium = CreateDefaultSubobject<UPWGFoliageComponent>(TEXT("GrassMedium"));
+	GrassMedium->SetupAttachment(TerrainMesh);
+	GrassNear = CreateDefaultSubobject<UPWGFoliageComponent>(TEXT("GrassNear"));
+	GrassNear->SetupAttachment(TerrainMesh);
+
 	WaterMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("WaterMesh"));
 	WaterMesh->SetupAttachment(TerrainMesh);
 	WaterMesh->SetVisibility(false);
@@ -72,8 +83,10 @@ void APWGTerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGe
 	InvalidateGenerationRequests();
 	InvalidateGeneratedTextures(CurrentLOD);
 
+	ResetAllGrass();
 	ResetWater();
 	GenerationParameters = InGenerationParameters;
+	ConfigureGrassLayers();
 
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ChunkNoiseDataRelease);
@@ -162,6 +175,7 @@ void APWGTerrainChunk::ResetChunk()
 	}
 
 	SetChunkVisible(false);
+	ResetAllGrass();
 	ResetWater();
 
 	{
@@ -460,6 +474,99 @@ void APWGTerrainChunk::GeneratePlane()
 	CreatePWGFlatSection(TerrainMesh, HalfSize);
 }
 
+void FPWGGrassLayer::Clear()
+{
+	if (!FarBatch) return;
+	FarBatch->ResetGrass();
+	MediumBatch->ResetGrass();
+	NearBatch->ResetGrass();
+}
+
+void APWGTerrainChunk::ConfigureGrassLayers()
+{
+	// Retain registered batches across pooled assignments, but release old definitions.
+	for (FPWGGrassLayer& Layer : GrassLayers) Layer.Definition = nullptr;
+	int32 Count = 0;
+	auto AddLayer = [this, &Count](UPWGFoliageDefinition* Definition, bool bBase)
+	{
+		if (!IsValid(Definition)) return;
+		if (GrassLayers.ContainsByPredicate([Definition](const FPWGGrassLayer& Layer) { return Layer.Definition == Definition; })) return;
+		if (Count == GrassLayers.Num()) GrassLayers.AddDefaulted();
+		FPWGGrassLayer& Layer = GrassLayers[Count++];
+		Layer.Definition = Definition;
+		// Stable across list edits and reloads. Preserve the original base grass seed exactly.
+		Layer.SeedSalt = bBase ? 0 : FCrc::StrCrc32(*Definition->GetPathName());
+	};
+	AddLayer(GenerationParameters.GrassDefinition.Get(), true);
+	for (UPWGFoliageDefinition* Definition : GenerationParameters.AdditionalGrassDefinitions)
+	{
+		AddLayer(Definition, false);
+	}
+	if (Count > 0)
+	{
+		GrassLayers[0].FarBatch = Grass;
+		GrassLayers[0].MediumBatch = GrassMedium;
+		GrassLayers[0].NearBatch = GrassNear;
+	}
+}
+
+void APWGTerrainChunk::SetGrassDistanceSquared(double DistanceSquared)
+{
+	const bool bVisibleMesh = IsChunkVisible() && GenerationParameters.DrawType == ENoiseDrawType::Mesh;
+	for (FPWGGrassLayer& Layer : GrassLayers)
+	{
+		const UPWGFoliageDefinition* D = Layer.Definition.Get();
+		const bool bInRange = bVisibleMesh && IsValid(D) && IsValid(D->Mesh.Get())
+			&& D->GenerationDistance > 0.f && DistanceSquared <= FMath::Square(double(D->GenerationDistance));
+		if (Layer.bInRange == bInRange) continue;
+		Layer.bInRange = bInRange;
+		RefreshGrassLayer(Layer);
+	}
+}
+
+void APWGTerrainChunk::ResetAllGrass()
+{
+	for (FPWGGrassLayer& Layer : GrassLayers)
+	{
+		Layer.bInRange = false;
+		Layer.Clear();
+	}
+}
+
+void APWGTerrainChunk::RefreshGrass()
+{
+	for (FPWGGrassLayer& Layer : GrassLayers)
+	{
+		if (Layer.bInRange) RefreshGrassLayer(Layer);
+	}
+}
+
+void APWGTerrainChunk::RefreshGrassLayer(FPWGGrassLayer& Layer)
+{
+	const FProcMeshSection* Section = Layer.bInRange && IsChunkVisible() && CurrentLOD != INDEX_NONE && TerrainMesh->GetNumSections() > 0
+		? TerrainMesh->GetProcMeshSection(0) : nullptr;
+	if (!Section)
+	{
+		Layer.Clear();
+		return;
+	}
+
+	if (!Layer.FarBatch)
+	{
+		auto CreateBatch = [this]()
+		{
+			auto* Batch = NewObject<UPWGFoliageComponent>(this, NAME_None, RF_Transient);
+			Batch->SetupAttachment(TerrainMesh);
+			Batch->RegisterComponent();
+			return Batch;
+		};
+		Layer.FarBatch = CreateBatch();
+		Layer.MediumBatch = CreateBatch();
+		Layer.NearBatch = CreateBatch();
+	}
+	Layer.FarBatch->BuildLayer(GenerationParameters, ChunkCoordinate, *Section, Layer.Definition.Get(), Layer.SeedSalt, *Layer.MediumBatch, *Layer.NearBatch);
+}
+
 void APWGTerrainChunk::ResetWater()
 {
 	bHasWater = false;
@@ -580,6 +687,10 @@ void APWGTerrainChunk::SetChunkVisible(bool bVisible)
 
 	TerrainMesh->SetVisibility(bVisible);
 	WaterMesh->SetVisibility(bVisible && bHasWater);
+	if (!bVisible)
+	{
+		ResetAllGrass();
+	}
 
 	if (bVisible && NoiseMap.IsValid())
 	{
@@ -947,6 +1058,7 @@ ETerrainRequestOutcome APWGTerrainChunk::OnMeshDataReceived(const FTerrainMeshDa
 	}
 
 	UpdateWater(MeshData);
+	RefreshGrass();
 
 	return ETerrainRequestOutcome::Applied;
 }
