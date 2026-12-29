@@ -3,6 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Biomes/PWGBiomeSettings.h"
+#include "Biomes/PWGEnvironmentData.h"
 #include "GameFramework/Actor.h"
 #include "Generation/PWGChunkGenerationParameters.h"
 #include "Terrain/Geometry/PWGChunkLODSettings.h"
@@ -21,6 +23,9 @@
 class APWGTerrainChunk;
 class UPWGTerrainDebugComponent;
 struct FTerrainDebugSnapshot;
+struct FPWGBiomePreview;
+class FPWGBiomeSampler;
+struct FPWGGrassBudget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaReady, FGuid, RequestID, FTerrainReadinessProgress, Progress);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnTerrainAreaProgressUpdated, FGuid, RequestID, FTerrainReadinessProgress, Progress);
@@ -33,6 +38,23 @@ class PROCEDURALWORLDGENERATION_API APWGTerrainManager : public AActor
 public:
 
 	APWGTerrainManager();
+
+	/** Shared by the atlas, environment queries and ground shading. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes")
+	FPWGClimateSettings Climate;
+
+	/** Leave empty for the eight built-in regional biomes. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes")
+	TObjectPtr<UPWGBiomePalette> BiomePalette;
+
+	/** Influence of biome tints on the ground layer. Regenerate terrain after editing. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes", meta=(ClampMin="0", ClampMax="1"))
+	float BiomeTintStrength = 0.75f;
+
+	FPWGBiomeSampler MakeBiomeSampler() const;
+
+	/** Capture immutable worker inputs, excluding actor and asset references. */
+	FPWGBiomePreview MakeBiomePreview() const;
 
 	
 	virtual void Tick(float DeltaSeconds) override;
@@ -113,6 +135,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Terrain|Data Access")
 	bool TryGetOrEvaluateTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
+
+	/** Sample terrain and climate at world XY in cm without requesting chunks. False clears the result. */
+	UFUNCTION(BlueprintCallable, BlueprintPure = false, Category = "Terrain|Environment")
+	bool TryGetEnvironmentData(const FVector2D& WorldLocation, FPWGEnvironmentData& OutEnvironment, EPWGEnvironmentQueryMode Mode = EPWGEnvironmentQueryMode::PreferLoaded) const;
 	
 	void BuildDebugSnapshot(FTerrainDebugSnapshot& OutSnapshot) const;
 	
@@ -140,6 +166,8 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend class FPWGEnvironmentQueryTest;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Terrain|Debug",
 		meta = (AllowPrivateAccess = "true",
 			ToolTip = "Component that draws this manager's terrain debug overlay and surface inspector."))
@@ -193,6 +221,15 @@ private:
 		meta = (ClampMin = "0.0", AllowPrivateAccess = "true",
 			ToolTip = "Soft game-thread budget in milliseconds for processing results each gameplay frame. Zero removes the time limit."))
 	float SubmissionTimeBudgetMs = 2.0f;
+
+	/** Shared across all streamed terrain chunks. Zero time allows the full instance count. */
+	UPROPERTY(EditAnywhere, Category="Terrain|Generation|Submission", meta=(ClampMin="0"))
+	float GrassSubmissionBudgetMs = 1.5f;
+
+	UPROPERTY(EditAnywhere, Category="Terrain|Generation|Submission", meta=(ClampMin="1"))
+	int32 MaxGrassInstancesPerFrame = 4096;
+
+	TSharedPtr<FPWGGrassBudget> GrassBudget;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain|Streaming",
 		meta = (AllowPrivateAccess = "true", ToolTip = "Generation priority for terrain requested by the viewer's position."))

@@ -2,9 +2,13 @@
 
 
 #include "Terrain/Actors/PWGTerrainChunk.h"
+#include "Terrain/Actors/PWGTerrainManager.h"
+#include "Biomes/PWGBiomeSampler.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "Terrain/Foliage/PWGFoliageComponent.h"
+#include "Terrain/Foliage/PWGGrassBuild.h"
+#include "Async/Async.h"
 #include "Terrain/Foliage/PWGFoliageDefinition.h"
 #include "Misc/Crc.h"
 #include "PWGLogCategories.h"
@@ -476,6 +480,8 @@ void APWGTerrainChunk::GeneratePlane()
 
 void FPWGGrassLayer::Clear()
 {
+	Build.Reset();
+	bNeedsBuild = false;
 	if (!FarBatch) return;
 	FarBatch->ResetGrass();
 	MediumBatch->ResetGrass();
@@ -526,6 +532,7 @@ void APWGTerrainChunk::SetGrassDistanceSquared(double DistanceSquared)
 
 void APWGTerrainChunk::ResetAllGrass()
 {
+	GrassSurface.Reset();
 	for (FPWGGrassLayer& Layer : GrassLayers)
 	{
 		Layer.bInRange = false;
@@ -535,6 +542,7 @@ void APWGTerrainChunk::ResetAllGrass()
 
 void APWGTerrainChunk::RefreshGrass()
 {
+	GrassSurface.Reset();
 	for (FPWGGrassLayer& Layer : GrassLayers)
 	{
 		if (Layer.bInRange) RefreshGrassLayer(Layer);
@@ -564,7 +572,67 @@ void APWGTerrainChunk::RefreshGrassLayer(FPWGGrassLayer& Layer)
 		Layer.MediumBatch = CreateBatch();
 		Layer.NearBatch = CreateBatch();
 	}
+	if (GetWorld()->IsGameWorld() && GenerationScheduler.IsValid() && Cast<APWGTerrainManager>(GetOwner()))
+	{
+		// Defer until the manager has accepted all mesh changes for this frame.
+		Layer.Build.Reset();
+		Layer.bNeedsBuild = true;
+		return;
+	}
 	Layer.FarBatch->BuildLayer(GenerationParameters, ChunkCoordinate, *Section, Layer.Definition.Get(), Layer.SeedSalt, *Layer.MediumBatch, *Layer.NearBatch);
+}
+
+void APWGTerrainChunk::PumpGrass(FPWGGrassBudget& Budget)
+{
+	if (CurrentLOD == INDEX_NONE || !IsChunkVisible()) return;
+	for (auto& Layer : GrassLayers)
+	{
+		if (!Layer.bInRange || (!Layer.bNeedsBuild && !Layer.Build)) continue;
+		if (CurrentLOD != DesiredLOD)
+		{
+			// A reversal can restore the old desired LOD without publishing a replacement.
+			Layer.Build.Reset();
+			Layer.bNeedsBuild = true;
+			continue;
+		}
+		const auto* D = Layer.Definition.Get();
+		if (!IsValid(D) || !IsValid(D->Mesh.Get()))
+		{
+			Layer.Clear();
+			continue;
+		}
+		if (Layer.bNeedsBuild)
+		{
+			// Limit both queued snapshots and completed results waiting for upload.
+			if (Budget.Outstanding.Num() >= 4 || !Budget.HasTime()) continue;
+			auto Surface = GrassSurface.Pin();
+			if (!Surface)
+			{
+				const auto* Section = TerrainMesh->GetProcMeshSection(0);
+				if (!Section) continue;
+				Surface = MakeShared<FPWGGrassSurface>(*Section);
+				GrassSurface = Surface;
+			}
+			Layer.Build = MakeShared<FPWGGrassBuild>(GenerationParameters, ChunkCoordinate, *D, Layer.SeedSalt,
+				Cast<APWGTerrainManager>(GetOwner()), FVector2D(GetActorLocation()));
+			Budget.Outstanding.Add(Layer.Build);
+			Layer.bNeedsBuild = false;
+			Async(EAsyncExecution::ThreadPool, [Build = Layer.Build, Surface = MoveTemp(Surface)]()
+			{
+				if (!Build.IsUnique()) Build->Generate(*Surface);
+			});
+		}
+		if (!Layer.Build->bReady.Load()) continue;
+		UPWGFoliageComponent* Targets[] = {Layer.FarBatch.Get(), Layer.MediumBatch.Get(), Layer.NearBatch.Get()};
+		while (Budget.HasTime())
+		{
+			if (Layer.Build->Submit(*Targets[Layer.Build->BandIndex], D->Mesh.Get(), Budget.Remaining))
+			{
+				Layer.Build.Reset();
+				break;
+			}
+		}
+	}
 }
 
 void APWGTerrainChunk::ResetWater()
@@ -981,6 +1049,15 @@ void APWGTerrainChunk::RequestMeshData()
 
 			ProfilingContext.LOD = Chunk.RequestedLOD;
 
+			TSharedPtr<const FPWGBiomeShading> Shading;
+			const auto* Manager = Cast<APWGTerrainManager>(Chunk.GetOwner());
+			if (Manager && Manager->BiomeTintStrength > 0.f)
+			{
+				Shading = MakeShared<FPWGBiomeShading>(FPWGBiomeShading{
+					Manager->MakeBiomeSampler(), FVector2D(Chunk.GetActorLocation()),
+					Chunk.GenerationParameters.WaterLevel, Manager->BiomeTintStrength});
+			}
+
 			FPWGTerrainGenerationTask::RequestTrackedMeshData(
 				Chunk.NoiseMap,
 				Chunk.GenerationParameters.GetScaledCellSize(),
@@ -1005,7 +1082,7 @@ void APWGTerrainChunk::RequestMeshData()
 						ProfilingContext);
 				},
 				ProfilingContext,
-				false);
+				false, MoveTemp(Shading));
 		},
 		RequestedLOD);
 

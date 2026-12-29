@@ -3,6 +3,7 @@
 #include "ProceduralWorldGenerationEditor.h"
 
 #include "Widgets/SPWGMonitor.h"
+#include "Widgets/SPWGBiomeAtlas.h"
 
 #include "Framework/Docking/TabManager.h"
 #include "Framework/Commands/UIAction.h"
@@ -13,12 +14,18 @@
 #define LOCTEXT_NAMESPACE "FProceduralWorldGenerationEditorModule"
 
 const FName FProceduralWorldGenerationEditorModule::MonitorTabName(TEXT("PWGMonitor"));
+static const FName BiomeTabName(TEXT("PWGBiomeAtlas"));
 
 void FProceduralWorldGenerationEditorModule::StartupModule()
 {
 	MonitorSession = MakeShared<FPWGMonitorSession>();
 
 	MonitorSession->Initialize();
+
+	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(BiomeTabName, FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&)
+	{
+		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[SNew(SPWGBiomeAtlas)];
+	})).SetDisplayName(LOCTEXT("BiomeAtlasTitle", "PWG Biome Atlas")).SetMenuType(ETabSpawnerMenuType::Hidden);
 
 	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(
 		MonitorTabName,
@@ -44,6 +51,8 @@ void FProceduralWorldGenerationEditorModule::ShutdownModule()
 	}
 
 	FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(MonitorTabName);
+	if (auto Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(BiomeTabName)) Tab->RequestCloseTab();
+	FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(BiomeTabName);
 
 	if (MonitorSession.IsValid())
 	{
@@ -65,6 +74,10 @@ void FProceduralWorldGenerationEditorModule::RegisterMenus()
 	}
 
 	FToolMenuSection& Section = Menu->FindOrAddSection(TEXT("ProceduralWorldGeneration"));
+
+	Section.AddMenuEntry(TEXT("OpenPWGBiomes"), LOCTEXT("BiomeAtlas", "PWG Biome Atlas"),
+		LOCTEXT("BiomeAtlasTip", "Preview climate and biome distribution for the selected terrain manager."),
+		FSlateIcon(), FUIAction(FExecuteAction::CreateLambda([]() { FGlobalTabmanager::Get()->TryInvokeTab(BiomeTabName); })));
 
 	Section.AddMenuEntry(
 		TEXT("OpenPWGMonitor"),

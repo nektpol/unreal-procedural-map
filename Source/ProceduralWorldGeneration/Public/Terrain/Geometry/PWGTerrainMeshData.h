@@ -8,6 +8,7 @@
 #include "PWGTerrainMeshData.generated.h"
 
 struct FNoiseMap;
+struct FPWGBiomeShading;
 
 USTRUCT(BlueprintType)
 struct PROCEDURALWORLDGENERATION_API FTerrainMeshData
@@ -39,6 +40,7 @@ public:
 		const int32 InLevelOfDetail = 0
 		);
 	
+	void ApplyBiomeShading(const FPWGBiomeShading& Shading);
 	uint64 GetAllocatedBytes() const;
 	
 private:

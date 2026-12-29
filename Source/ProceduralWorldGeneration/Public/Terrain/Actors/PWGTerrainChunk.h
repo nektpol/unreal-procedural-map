@@ -19,6 +19,9 @@ class UProceduralMeshComponent;
 class UPWGTerrainPalette;
 class UPWGFoliageComponent;
 class UTexture2D;
+struct FPWGGrassBuild;
+struct FPWGGrassBudget;
+struct FPWGGrassSurface;
 
 /** Reusable distance batches for one decorative layer on a streamed chunk. */
 USTRUCT()
@@ -40,6 +43,8 @@ struct FPWGGrassLayer
 
 	uint32 SeedSalt = 0;
 	bool bInRange = false;
+	bool bNeedsBuild = false;
+	TSharedPtr<FPWGGrassBuild> Build;
 
 	void Clear();
 };
@@ -49,6 +54,7 @@ class PROCEDURALWORLDGENERATION_API APWGTerrainChunk : public AActor
 {
 	GENERATED_BODY()
 	friend class FPWGGrassLayersTest;
+	friend class FPWGEnvironmentQueryTest;
 	
 public:	
 
@@ -69,6 +75,7 @@ public:
 	
 	/** Refresh grass range from the viewer's squared XY distance to this chunk. */
 	void SetGrassDistanceSquared(double DistanceSquared);
+	void PumpGrass(FPWGGrassBudget& Budget);
 
 	void SetLOD(int32 NewLOD);
 
@@ -160,6 +167,7 @@ private:
 	UPROPERTY(Transient)
 	TArray<FPWGGrassLayer> GrassLayers;
 
+	TWeakPtr<const FPWGGrassSurface> GrassSurface;
 	void ConfigureGrassLayers();
 	void RefreshGrassLayer(FPWGGrassLayer& Layer);
 

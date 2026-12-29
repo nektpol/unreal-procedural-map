@@ -2,6 +2,8 @@
 
 
 #include "Terrain/Actors/PWGTerrainManager.h"
+#include "Terrain/Foliage/PWGGrassBuild.h"
+#include "Biomes/PWGBiomeSampler.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "ProfilingDebugging/MiscTrace.h"
 
@@ -19,6 +21,23 @@
 #include "Debug/PWGTerrainDebugComponent.h"
 #include "Profiling/PWGTerrainProfilingScope.h"
 
+
+FPWGBiomeSampler APWGTerrainManager::MakeBiomeSampler() const
+{
+	check(IsInGameThread());
+	const auto* Palette = IsValid(BiomePalette.Get()) ? BiomePalette.Get() : GetDefault<UPWGBiomePalette>();
+	return FPWGBiomeSampler(ChunkGenerationParameters.NoiseGenerationParameters.Seed, Climate, Palette->Biomes);
+}
+
+FPWGBiomePreview APWGTerrainManager::MakeBiomePreview() const
+{
+	check(IsInGameThread());
+	const auto& P = ChunkGenerationParameters;
+	const auto& Noise = P.NoiseGenerationParameters;
+	return {MakeBiomeSampler(), FPWGTerrainNoiseSampler(Noise),
+		HeightCurve ? HeightCurve->FloatCurve : FRichCurve(), P.MapChunkSize, P.GetScaledCellSize(),
+		P.GetScaledHeightMultiplier(), P.WaterLevel, Noise.bUseRegionalTerrain};
+}
 
 APWGTerrainManager::APWGTerrainManager()
 {
@@ -146,6 +165,22 @@ void APWGTerrainManager::UpdateTerrain()
 
 	GenerationScheduler->ProcessCompletedResults();
 	GenerationScheduler->Pump();
+
+	if (bUseSubmissionBudget)
+	{
+		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_GrassStreaming);
+		if (!GrassBudget) GrassBudget = MakeShared<FPWGGrassBudget>();
+		auto& Budget = *GrassBudget;
+		Budget.Outstanding.RemoveAllSwap([](const auto& Job) { return !Job.IsValid(); });
+		Budget.Remaining = FMath::Max(1, MaxGrassInstancesPerFrame);
+		Budget.Deadline = GrassSubmissionBudgetMs > 0.f
+			? FPlatformTime::Seconds() + GrassSubmissionBudgetMs * .001 : MAX_dbl;
+		for (const auto& Pair : TerrainMap)
+		{
+			if (!Budget.HasTime()) break;
+			if (IsValid(Pair.Value)) Pair.Value->PumpGrass(Budget);
+		}
+	}
 
 	UpdateReadinessRequests();
 }
@@ -969,7 +1004,8 @@ bool APWGTerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& World
 		return false;
 	}
 
-	const FRichCurve& TerrainHeightCurve = ChunkParams.HeightCurve;
+	// Queries can precede GenerateTerrainChunks, which populates the chunk curve snapshot.
+	const FRichCurve& TerrainHeightCurve = HeightCurve ? HeightCurve->FloatCurve : ChunkParams.HeightCurve;
 
 	float NoiseValue = 0.f;
 	float LocalHeight = 0.f;
@@ -1032,6 +1068,65 @@ bool APWGTerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& World
 			OutSurfaceData.TerrainType);
 	}
 
+	return true;
+}
+
+bool APWGTerrainManager::TryGetEnvironmentData(const FVector2D& WorldLocation, FPWGEnvironmentData& OutEnvironment, EPWGEnvironmentQueryMode Mode) const
+{
+	check(IsInGameThread());
+	OutEnvironment = {};
+	const double Size = ChunkGenerationParameters.GetChunkWorldSize();
+	const float WaterLevel = ChunkGenerationParameters.WaterLevel;
+	if (WorldLocation.ContainsNaN() || !FMath::IsFinite(Size) || Size <= 0 || !FMath::IsFinite(WaterLevel)
+		|| WorldLocation.GetAbsMax() / Size > MAX_int32 - 1.0)
+	{
+		return false;
+	}
+
+	FTerrainSurfaceData Surface;
+	bool bLoaded = false;
+	switch (Mode)
+	{
+	case EPWGEnvironmentQueryMode::LoadedOnly:
+	case EPWGEnvironmentQueryMode::PreferLoaded:
+		bLoaded = TryGetTerrainSurfaceData(WorldLocation, Surface);
+		if (!bLoaded && Mode == EPWGEnvironmentQueryMode::LoadedOnly) return false;
+		break;
+	case EPWGEnvironmentQueryMode::ProceduralOnly:
+		break;
+	default:
+		return false;
+	}
+	if (!bLoaded && !TryEvaluateProceduralSurfaceData(WorldLocation, Surface)) return false;
+
+	const float Altitude = (Surface.Height - WaterLevel) * .01f;
+	if (!FMath::IsFinite(Altitude)) return false;
+	const auto Sampler = MakeBiomeSampler();
+	const auto Sample = Sampler.Evaluate(WorldLocation, Altitude);
+	if (!FMath::IsFinite(Sample.Temperature) || !FMath::IsFinite(Sample.Precipitation) || !FMath::IsFinite(Sample.Moisture)) return false;
+
+	OutEnvironment.Surface = MoveTemp(Surface);
+	OutEnvironment.bFromLoadedChunk = bLoaded;
+	OutEnvironment.AltitudeMetres = Altitude;
+	OutEnvironment.Temperature = Sample.Temperature;
+	OutEnvironment.Precipitation = Sample.Precipitation;
+	OutEnvironment.Moisture = Sample.Moisture;
+	const auto& Rules = Sampler.GetRules();
+	if (Sample.Dominant != INDEX_NONE)
+	{
+		OutEnvironment.bHasBiome = true;
+		OutEnvironment.DominantBiomeId = Rules[Sample.Dominant].Id;
+		OutEnvironment.DominantWeight = Sample.Weights[Sample.Dominant];
+	}
+	if (Sample.Secondary != INDEX_NONE)
+	{
+		OutEnvironment.SecondaryBiomeId = Rules[Sample.Secondary].Id;
+		OutEnvironment.SecondaryWeight = Sample.Weights[Sample.Secondary];
+	}
+	for (int32 I = 0; I < Rules.Num(); ++I)
+	{
+		if (Sample.Weights[I] > 0.f) OutEnvironment.BiomeWeights.Add(Rules[I].Id, Sample.Weights[I]);
+	}
 	return true;
 }
 

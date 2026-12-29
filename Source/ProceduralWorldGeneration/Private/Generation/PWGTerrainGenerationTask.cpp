@@ -114,7 +114,7 @@ void FPWGTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height
 		});
 }
 
-void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh)
+void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh, TSharedPtr<const FPWGBiomeShading> Shading)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionDispatch);
 	ProfilingContext.LOD = LevelOfDetail;
@@ -152,7 +152,7 @@ void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap
 	ProfilingContext.MarkRequestDispatched();
 
 	Async(EAsyncExecution::ThreadPool,
-		[InputPayload = MoveTemp(InputPayload), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, ResultMemoryCategory, Callback = MoveTemp(Callback)]() mutable
+		[InputPayload = MoveTemp(InputPayload), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, Shading = MoveTemp(Shading), ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, ResultMemoryCategory, Callback = MoveTemp(Callback)]() mutable
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionWorker);
 			if (DispatchTime > 0.0 && ProfilingContext.IsValid())
@@ -175,7 +175,9 @@ void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap
 					return FTerrainMeshData(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
 				}
 				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshGeneration);
-				return FTerrainMeshData(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
+				FTerrainMeshData Visual(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
+				if (Shading) Visual.ApplyBiomeShading(*Shading);
+				return Visual;
 			}();
 
 			const double GenerationEndTime = GenerationStartTime > 0.0

@@ -4,7 +4,10 @@
 #include "Generation/PWGChunkGenerationParameters.h"
 #include "Engine/StaticMesh.h"
 #include "ProceduralMeshComponent.h"
-#include "PWGGrassPlacement.h"
+#include "PWGGrassBuild.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "Biomes/PWGBiomeSampler.h"
+#include "Terrain/Actors/PWGTerrainManager.h"
 
 UPWGFoliageComponent::UPWGFoliageComponent()
 {
@@ -39,37 +42,120 @@ void UPWGFoliageComponent::BuildLayer(const FChunkGenerationParameters& Params, 
 		return;
 	}
 
-	const float FloorHeight = FMath::Max(D->MinimumHeight, Params.WaterLevel + D->ShoreClearance);
-	const uint32 Seed = uint32(Params.NoiseGenerationParameters.Seed) + uint32(D->SeedOffset) + SeedSalt;
-	const PWGGrass::Settings Settings{Coord.X, Coord.Y, Seed, Params.GetChunkWorldSize(), D->Spacing, D->Density,
-		D->PatchSize, FloorHeight, D->MaximumHeight, D->MaxSlopeDegrees, D->MinScale, FMath::Max(D->MinScale, D->MaxScale)};
-
-	TArray<FTransform> Batches[3];
-	auto Read = [&Section](int32 Index)
-	{
-		const auto& P = Section.ProcVertexBuffer[Section.ProcIndexBuffer[Index]].Position;
-		return PWGGrass::Point{P.X, P.Y, P.Z};
-	};
-	auto Emit = [&Batches, D](uint32, PWGGrass::Point P, double Yaw, double Scale, double Rank)
-	{
-		auto& Transforms = Batches[PWGGrass::Band(Rank, D->FarFraction, D->MediumFraction)];
-		Transforms.Emplace(FRotator(0, Yaw, 0), FVector(P.X, P.Y, P.Z), FVector(Scale));
-	};
-	PWGGrass::Generate(Settings, Section.ProcIndexBuffer.Num(), Read, Emit);
-
-	const int32 FarEnd = FMath::Max(0, D->CullDistance);
-	const int32 MediumEnd = FMath::Clamp(D->MediumDistance, 1, FarEnd > 0 ? FarEnd : MAX_int32);
-	const int32 NearEnd = FMath::Clamp(D->NearDistance, 1, MediumEnd);
-	ApplyBatch(D->Mesh.Get(), Batches[0], FarEnd);
-	Medium.ApplyBatch(D->Mesh.Get(), Batches[1], MediumEnd);
-	NearBatch.ApplyBatch(D->Mesh.Get(), Batches[2], NearEnd);
+	const AActor* Chunk = GetOwner();
+	FPWGGrassBuild Build(Params, Coord, *D, SeedSalt, Chunk ? Cast<APWGTerrainManager>(Chunk->GetOwner()) : nullptr,
+		Chunk ? FVector2D(Chunk->GetActorLocation()) : FVector2D::ZeroVector);
+	Build.Generate(FPWGGrassSurface(Section));
+	UPWGFoliageComponent* Targets[] = {this, &Medium, &NearBatch};
+	int32 Remaining = MAX_int32;
+	while (Build.BandIndex < 3) Build.Submit(*Targets[Build.BandIndex], D->Mesh.Get(), Remaining);
 }
 
-void UPWGFoliageComponent::ApplyBatch(UStaticMesh* Mesh, const TArray<FTransform>& Transforms, int32 EndDistance)
+FPWGGrassSurface::FPWGGrassSurface(const FProcMeshSection& Section)
+	: Indices(Section.ProcIndexBuffer)
 {
-	ClearInstances();
-	SetStaticMesh(Mesh);
-	SetCullDistances(0, EndDistance);
-	if (!Transforms.IsEmpty()) AddInstances(Transforms, false, false, false);
-	SetVisibility(!Transforms.IsEmpty());
+	Positions.Reserve(Section.ProcVertexBuffer.Num());
+	for (const auto& Vertex : Section.ProcVertexBuffer) Positions.Add(Vertex.Position);
+}
+
+FPWGGrassBuild::FPWGGrassBuild(const FChunkGenerationParameters& Params, FIntPoint InCoord,
+	const UPWGFoliageDefinition& D, uint32 SeedSalt, const APWGTerrainManager* Manager, FVector2D InOrigin)
+	: Coord(InCoord), Origin(InOrigin), WaterLevel(Params.WaterLevel), FarFraction(D.FarFraction),
+	  MediumFraction(D.MediumFraction), TintStrength(Manager ? FMath::Clamp(Manager->BiomeTintStrength * D.GroundTintInfluence, 0.f, 1.f) : 0.f),
+	  bFilter(!D.BiomeResponses.IsEmpty())
+{
+	const float FloorHeight = FMath::Max(D.MinimumHeight, WaterLevel + D.ShoreClearance);
+	const uint32 Seed = uint32(Params.NoiseGenerationParameters.Seed) + uint32(D.SeedOffset) + SeedSalt;
+	Settings = {Coord.X, Coord.Y, Seed, Params.GetChunkWorldSize(), D.Spacing, D.Density,
+		D.PatchSize, FloorHeight, D.MaximumHeight, D.MaxSlopeDegrees, D.MinScale, FMath::Max(D.MinScale, D.MaxScale)};
+	if (Manager && (TintStrength > 0.f || bFilter))
+	{
+		Sampler.Emplace(Manager->MakeBiomeSampler());
+		for (const auto& Rule : Sampler->GetRules()) Responses.Add(D.BiomeResponses.FindRef(Rule.Id));
+	}
+	EndDistances[0] = FMath::Max(0, D.CullDistance);
+	EndDistances[1] = FMath::Clamp(D.MediumDistance, 1, EndDistances[0] > 0 ? EndDistances[0] : MAX_int32);
+	EndDistances[2] = FMath::Clamp(D.NearDistance, 1, EndDistances[1]);
+}
+
+void FPWGGrassBuild::Generate(const FPWGGrassSurface& Surface)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_GrassPlacement);
+	auto Read = [&Surface](int32 Index)
+	{
+		const auto& P = Surface.Positions[Surface.Indices[Index]];
+		return PWGGrass::Point{P.X, P.Y, P.Z};
+	};
+	auto Emit = [&](uint32 Key, PWGGrass::Point P, double Yaw, double Scale, double Rank)
+	{
+		const int32 Band = PWGGrass::Band(Rank, FarFraction, MediumFraction);
+		if (Sampler.IsSet())
+		{
+			const auto Sample = Sampler->Evaluate(Origin + FVector2D(P.X, P.Y), (float(P.Z) - WaterLevel) * .01f);
+			if (Sample.Dominant == INDEX_NONE && bFilter) return;
+			float Coverage = Sample.Dominant == INDEX_NONE ? 1.f : 0.f, Size = 1.f;
+			FLinearColor Delta = FLinearColor::Transparent;
+			for (int32 I = 0; I < Sample.Weights.Num(); ++I)
+			{
+				const float W = Sample.Weights[I];
+				Coverage += W * Responses[I].Coverage;
+				Size += W * (Responses[I].Scale - 1.f);
+				if (TintStrength > 0.f) Delta += (Sampler->GetRules()[I].GroundTint.GetClamped(0.f, 2.f) - FLinearColor::White) * W;
+			}
+			// A separate stable draw avoids biasing scale, patch shape or visibility bands.
+			const uint32 Salt = PWGGrass::Mix(uint32(Coord.X)) ^ PWGGrass::Mix(uint32(Coord.Y) + 0x9e3779b9u);
+			if (Coverage < 1.f - UE_SMALL_NUMBER && PWGGrass::Unit(Key, Salt, Settings.Seed + 7) >= Coverage) return;
+			Scale *= FMath::Clamp(Size, .1f, 2.f);
+			if (TintStrength > 0.f)
+			{
+				TintData[Band].Append({Delta.R * TintStrength, Delta.G * TintStrength, Delta.B * TintStrength});
+			}
+		}
+		auto& Transforms = Batches[Band];
+		Transforms.Emplace(FRotator(0, Yaw, 0), FVector(P.X, P.Y, P.Z), FVector(Scale));
+	};
+	PWGGrass::Generate(Settings, Surface.Indices.Num(), Read, Emit);
+
+	bReady.Store(true);
+}
+
+bool FPWGGrassBuild::Submit(UPWGFoliageComponent& Batch, UStaticMesh* Mesh, int32& Remaining)
+{
+	check(IsInGameThread() && bReady.Load() && BandIndex < 3);
+	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_GrassSubmission);
+	const auto& Transforms = Batches[BandIndex];
+	const auto& Tint = TintData[BandIndex];
+	if (Offset == 0)
+	{
+		Batch.ClearInstances();
+		Batch.SetStaticMesh(Mesh);
+		Batch.SetCullDistances(0, EndDistances[BandIndex]);
+		Batch.SetNumCustomDataFloats(Tint.IsEmpty() ? 0 : 3);
+	}
+	const int32 Count = FMath::Min(Transforms.Num() - Offset, Remaining);
+	if (Count > 0)
+	{
+		if (Count == Transforms.Num())
+		{
+			Batch.AddInstances(Transforms, false, false, false);
+		}
+		else
+		{
+			const TArray<FTransform> Slice(Transforms.GetData() + Offset, Count);
+			Batch.AddInstances(Slice, false, false, false);
+		}
+		if (!Tint.IsEmpty())
+		{
+			Batch.SetCustomData(Offset, Offset + Count - 1, MakeArrayView(Tint).Slice(Offset * 3, Count * 3), true);
+		}
+		Offset += Count;
+		Remaining -= Count;
+	}
+	Batch.SetVisibility(Offset > 0);
+	if (Offset == Transforms.Num())
+	{
+		++BandIndex;
+		Offset = 0;
+	}
+	return BandIndex == 3;
 }

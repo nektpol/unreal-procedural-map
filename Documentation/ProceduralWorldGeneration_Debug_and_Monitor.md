@@ -2,6 +2,8 @@
 
 The terrain debug component draws chunk state, streaming ranges, and surface measurements in the gameplay world. PWG Monitor records frame timing, terrain generation, memory, and streaming in Unreal Editor and saves each recording to disk. Use the overlay to inspect a location and the Monitor to see how terrain behaves over time. Gameplay queries and streaming callbacks are covered in the [PWG API reference](ProceduralWorldGeneration_API.md).
 
+See [Biome streaming verification](Verification/Biome_07.md) for the Play In Editor routes, recorded timings and foliage performance findings.
+
 ## Contents
 
 - [Quick start](#quick-start)

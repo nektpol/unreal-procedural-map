@@ -2,10 +2,9 @@
 ## API Reference
 
 **Neko Creative Technologies · Unreal Engine C++ / Blueprint**  
-**Scope:** Terrain generation, streaming, readiness and geographical queries.  
-**Revision:** 3 December 2026 — initial terrain data access milestone.
+**Scope** includes terrain generation, streaming, readiness, geographical and environmental queries.
 
-This reference describes the public gameplay-facing API and the supporting native sampling utilities. It covers the latest implementations discussed through deterministic sampling of unloaded terrain. The last uploaded headers predate some of these additions; signatures introduced afterward are documented as specified in the implementation steps, not as independently compiled or runtime-verified code.
+This reference describes the public gameplay API and supporting native sampling utilities.
 
 ## Contents
 
@@ -290,6 +289,33 @@ if (TerrainManager->TryGetOrEvaluateTerrainSurfaceData(FVector2D(5000000, 250000
 ```
 
 This function does not guarantee that the area is physically ready for spawning. Use collision readiness and physical queries for exact contact with the collision mesh.
+
+### Environmental queries
+
+Call **Try Get Environment Data** on the terrain manager on the game thread. Pass world XY in centimetres. The query samples a single point without spawning or streaming chunks.
+
+```cpp
+FPWGEnvironmentData Environment;
+if (Manager->TryGetEnvironmentData(WorldXY, Environment) && Environment.bHasBiome)
+{
+    const FName Biome = Environment.DominantBiomeId;
+    // Use the palette ID for gameplay lookups.
+}
+```
+
+The optional third argument is an `EPWGEnvironmentQueryMode`.
+
+| Mode | Surface source |
+| --- | --- |
+| PreferLoaded (default) | Use the loaded noise map if available, otherwise evaluate procedurally. |
+| LoadedOnly | Fail if the chunk has no usable noise map. |
+| ProceduralOnly | Evaluate from current generation settings even inside a loaded chunk. |
+
+Failure clears the output. On success, `Surface` holds the terrain sample and `bFromLoadedChunk` identifies its source. Check collision and navigation readiness separately. Regenerate after changing terrain settings to keep loaded heights consistent with procedural samples.
+
+`AltitudeMetres` is signed relative to Water Level. Temperature, regional precipitation and local moisture range from 0 to 1. Moisture currently uses rainfall and temperature. The query shares the atlas climate and palette rules.
+
+If no rule applies, the surface and climate remain valid with `bHasBiome` false. Otherwise read the dominant and secondary IDs and weights, or use `BiomeWeights` for every positive contribution. Missing IDs have zero weight. A single contributing biome leaves the secondary ID unset.
 
 ## 8. Data structures and configuration
 

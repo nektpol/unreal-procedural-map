@@ -29,8 +29,4 @@ public:
 
 	/** Project one independent layer into three disjoint distance batches. */
 	void BuildLayer(const FChunkGenerationParameters& Params, FIntPoint Coord, const FProcMeshSection& Section, const UPWGFoliageDefinition* D, uint32 SeedSalt, UPWGFoliageComponent& Medium, UPWGFoliageComponent& NearBatch);
-
-private:
-	/** Replace one disjoint set of local transforms and its camera distance limit. */
-	void ApplyBatch(UStaticMesh* Mesh, const TArray<FTransform>& Transforms, int32 EndDistance);
 };

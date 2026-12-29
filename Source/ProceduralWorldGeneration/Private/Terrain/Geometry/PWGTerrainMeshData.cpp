@@ -1,6 +1,7 @@
 // Developed by Neko Creative Technologies
 
 #include "Terrain/Geometry/PWGTerrainMeshData.h"
+#include "Biomes/PWGBiomeSampler.h"
 
 #include "PWGLogCategories.h"
 #include "Curves/CurveFloat.h"
@@ -186,6 +187,17 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 	check(Triangles.Num() == TotalTriangleCount * 3);
 	check(Tangents.Num() == Vertices.Num());
 	check(Normals.Num() == Vertices.Num());
+}
+
+void FTerrainMeshData::ApplyBiomeShading(const FPWGBiomeShading& Shading)
+{
+	VertexColors.Reset();
+	if (Shading.Strength <= 0.f) return;
+	VertexColors.Reserve(Vertices.Num());
+	for (const FVector& Vertex : Vertices)
+	{
+		VertexColors.Add(Shading.VertexColor(Vertex));
+	}
 }
 
 uint64 FTerrainMeshData::GetAllocatedBytes() const

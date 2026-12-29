@@ -7,6 +7,20 @@
 
 class UStaticMesh;
 
+USTRUCT(BlueprintType)
+struct PROCEDURALWORLDGENERATION_API FPWGFoliageResponse
+{
+	GENERATED_BODY()
+
+	/** Fraction of eligible clumps retained. Zero excludes this biome. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes", meta=(ClampMin="0", ClampMax="1"))
+	float Coverage = 1.f;
+
+	/** Multiplier applied after random scale variation. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes", meta=(ClampMin="0.1", ClampMax="2"))
+	float Scale = 1.f;
+};
+
 /** Decorative grass settings. Distances use centimetres and heights are relative to the chunk origin. */
 UCLASS(BlueprintType)
 class PROCEDURALWORLDGENERATION_API UPWGFoliageDefinition : public UDataAsset
@@ -23,6 +37,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Placement", meta = (ClampMin = "0", ClampMax = "1"))
 	float Density = 0.8f;
+
+	/** Key by palette ID. Unlisted biomes keep the original coverage and scale. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Biomes")
+	TMap<FName, FPWGFoliageResponse> BiomeResponses;
+
+	/** Inherit the manager ground tint using per-instance RGB slots 0 to 2. Requires a compatible material. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Biomes", meta=(ClampMin="0", ClampMax="1"))
+	float GroundTintInfluence = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Placement", meta = (ClampMin = "1"))
 	float PatchSize = 2400.f;
