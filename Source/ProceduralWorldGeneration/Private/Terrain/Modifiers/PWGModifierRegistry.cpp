@@ -1,6 +1,8 @@
 // Developed by Neko Creative Technologies
 #include "Terrain/Modifiers/PWGModifierRegistry.h"
+#include "Hydrology/PWGPublicationProfile.h"
 #include "Terrain/Modifiers/PWGModifierGeometry.h"
+#include "Hydrology/PWGHydrologyLibrary.h"
 #include "Terrain/Modifiers/PWGModifierBounds.h"
 #include "Terrain/Modifiers/PWGHeightEdits.h"
 #include "Terrain/Foliage/PWGFoliageMask.h"
@@ -284,6 +286,11 @@ FPWGModifierDecision UPWGModifierRegistry::Evaluate(const FPWGModifierRequest& R
 		D.Error = bUpdate ? TEXT("Update requires an existing modifier ID.") : TEXT("Modifier ID already registered.");
 		return D;
 	}
+	if (bUpdate && !Entries.FindChecked(D.ModifierId).Record.ProviderId.IsNone())
+	{
+		D.Error=TEXT("Generated corridors must be replaced by their provider.");
+		return D;
+	}
 	const auto& Profile = Candidate.Record.Profile;
 	const auto& Box = Candidate.Core;
 	for (FGuid Id : GetModifiersInArea(Box.Min,Box.Max))
@@ -337,10 +344,12 @@ bool UPWGModifierRegistry::Commit(const FPWGModifierRequest& Request, bool bUpda
 	auto* Manager = CastChecked<APWGTerrainManager>(GetOwner());
 	RefreshIndex(Library()->Registry);
 	FBox2D Previous(ForceInit), PreviousMask(ForceInit);
+	TArray<FBox2D> TravelBounds;
 	TOptional<FPWGFoliageMask> OldMask, NewMask;
 	if (bUpdate)
 	{
 		const auto& Old = Entries.FindChecked(Decision.ModifierId);
+		TravelBounds.Add(Old.Bounds);
 		Previous = PWGRegistry::HeightBounds(Old.Record,Old.Core);
 		PreviousMask = PWGRegistry::MaskBounds(Old.Record,Old.Core);
 		if (Old.Record.Profile.bSuppressFoliage) OldMask.Emplace(Old.Record,Old.Core);
@@ -348,6 +357,8 @@ bool UPWGModifierRegistry::Commit(const FPWGModifierRequest& Request, bool bUpda
 	}
 	auto& Stored = Entries.Add(Decision.ModifierId,MoveTemp(Candidate));
 	Index(Stored,true);
+	TravelBounds.Add(Stored.Bounds);
+	Manager->InvalidateTravelAreas(TravelBounds);
 	++Revision;
 	Manager->RefreshModifiedHeights(Previous,PWGRegistry::HeightBounds(Stored.Record,Stored.Core),
 		PreviousMask,PWGRegistry::MaskBounds(Stored.Record,Stored.Core));
@@ -377,7 +388,8 @@ bool UPWGModifierRegistry::GetModifier(FGuid ModifierId, FPWGModifierRecord& Rec
 bool UPWGModifierRegistry::RemoveModifier(FGuid ModifierId)
 {
 	check(IsInGameThread());
-	if (!Entries.Contains(ModifierId)) return false;
+	const auto* Existing=Entries.Find(ModifierId);
+	if (!Existing || !Existing->Record.ProviderId.IsNone()) return false;
 	ApplyBatch({ModifierId},{});
 	return true;
 }
@@ -394,28 +406,141 @@ int32 UPWGModifierRegistry::RemoveModifiersForOwner(FGuid OwnerId)
 	return Ids.Num();
 }
 
-void UPWGModifierRegistry::ApplyBatch(const TArray<FGuid>& RemoveIds, TMap<FGuid,FEntry>&& Additions)
+bool UPWGModifierRegistry::ReplaceProceduralCarves(FName Provider, TConstArrayView<FPWGModifierRequest> Requests,
+	double CutLimitCm, bool ApproveReviews, FString& Error, const TMap<FGuid,const UPWGWaterEnvironment*>* RiverBanks)
 {
+	CSV_SCOPED_TIMING_STAT(PWGPublication, Channels);
+	check(IsInGameThread());
+	using namespace PWGRegistry;
+	Error.Reset();
+	if (Provider.IsNone()) { Error=TEXT("Missing procedural provider ID."); return false; }
+	TArray<FGuid> Previous;
+	for (const auto& Pair : Entries)
+		if (Pair.Value.Record.ProviderId==Provider) Previous.Add(Pair.Key);
+	Previous.Sort();
+	if (Requests.IsEmpty()) { ApplyBatch(Previous,{}); return true; }
+	const auto* Lib=Library();
+	if (!IsValid(Lib) || !FMath::IsFinite(CutLimitCm) || CutLimitCm<=0)
+	{
+		Error=TEXT("Check the modifier library and maximum cut.");
+		return false;
+	}
+	if (!Lib->ValidateRegistry(Error)) return false;
+	TMap<FGuid,FEntry> Staged;
+	Staged.Reserve(Requests.Num());
+	for (const auto& Request : Requests)
+	{
+		const auto Id=Request.ModifierId;
+		const auto* Old=Entries.Find(Id);
+		if (!Id.IsValid() || Staged.Contains(Id) || (Old && Old->Record.ProviderId!=Provider))
+		{
+			Error=TEXT("Duplicate or conflicting generated corridor ID.");
+			return false;
+		}
+		auto& Candidate=Staged.Add(Id);
+		if (!PrepareEntry(Request,Candidate,Error)) return false;
+		auto& Record=Candidate.Record;
+		auto& P=Record.Profile;
+		if (P.Shape!=EPWGModifierShape::OpenCorridor || P.Operation!=EPWGHeightOperation::Carve ||
+			(P.Target!=EPWGHeightTarget::ExistingGround && P.Target!=EPWGHeightTarget::PathElevation))
+		{
+			Error=TEXT("Generated channels require a Path Elevation or Existing Ground carve corridor.");
+			return false;
+		}
+		if (RiverBanks)
+		{
+			if (const auto* Env = RiverBanks->FindRef(Id))
+			{
+				Env->ApplyBankSettings(Record);
+				Candidate.Bounds=Candidate.Core.ExpandBy(Margin(P));
+			}
+		}
+		Record.ProviderId=Provider;
+		Record.ProviderCutLimit=CutLimitCm;
+		P.bPersistent=false;
+		P.bRemoveWithOwner=false;
+		FPWGCorridorPreview Preview;
+		FPWGHeightEdits::PreviewCorridor(*CastChecked<APWGTerrainManager>(GetOwner()),Record,Preview);
+		if (!Preview.Issues.IsEmpty())
+		{
+			Error=FString::Printf(TEXT("Channel %s failed corridor validation (%s)."),*Id.ToString(),
+				*UEnum::GetValueAsString(Preview.Issues[0]));
+			return false;
+		}
+		// Adjacent segments compose one provider. Check every other owner using
+		// the same interaction rules and narrow phase as authored edits.
+		const auto& Box=Candidate.Core;
+		for (FGuid OtherId : GetModifiersInArea(Box.Min,Box.Max))
+		{
+			const auto& Other=Entries.FindChecked(OtherId);
+			if (Other.Record.ProviderId==Provider || !Other.Core.Intersect(Box)) continue;
+			const auto Rule=Policy(Record,Other.Record,Lib->Registry);
+			if (Rule==EPWGModifierOverlap::Allow || (Rule==EPWGModifierOverlap::RequireReview && ApproveReviews)) continue;
+			if (Contact(Record,Other.Record,Box.Overlap(Other.Core),Lib->Registry)==EContact::Separate) continue;
+			Error=FString::Printf(TEXT("Channel %s %s %s (%s)."),*Id.ToString(),
+				Rule==EPWGModifierOverlap::Reject ? TEXT("blocked by") : TEXT("requires review with"),
+				*Other.Record.Request.DefinitionId.ToString(),*OtherId.ToString());
+			return false;
+		}
+	}
+	ApplyBatch(Previous,MoveTemp(Staged),Lib->Registry.bReuseUnchangedProceduralRecords);
+	return true;
+}
+
+void UPWGModifierRegistry::ReplaceShoreMasks(TArray<FPWGModifierRecord>&& Records)
+{
+	CSV_SCOPED_TIMING_STAT(PWGPublication, Shores);
+	if (!ShoreMasks && Records.IsEmpty()) return;
+	if (!ShoreMasks) ShoreMasks = NewObject<UPWGModifierRegistry>(GetOwner(),NAME_None,RF_Transient);
+	TArray<FGuid> Previous;
+	ShoreMasks->Entries.GetKeys(Previous);
+	Previous.Sort();
+	TMap<FGuid,FEntry> Next;
+	for (auto& Record : Records)
+	{
+		auto& Entry = Next.Add(Record.Request.ModifierId);
+		Entry.Core = PWGRegistry::Footprint(Record);
+		Entry.Bounds = Entry.Core.ExpandBy(PWGRegistry::Margin(Record.Profile));
+		Entry.Record = MoveTemp(Record);
+	}
+	ShoreMasks->ApplyBatch(Previous,MoveTemp(Next),Library() && Library()->Registry.bReuseUnchangedProceduralRecords);
+}
+
+void UPWGModifierRegistry::ApplyBatch(const TArray<FGuid>& RemoveIds, TMap<FGuid,FEntry>&& Additions, bool bReuseUnchanged)
+{
+	CSV_SCOPED_TIMING_STAT(PWGPublication, RegistryCommit);
 	check(IsInGameThread());
 	if (RemoveIds.IsEmpty() && Additions.IsEmpty()) return;
-	TArray<FBox2D> Heights, Masks;
+	TArray<FBox2D> Heights, Masks, TravelBounds;
+	auto& Manager = *CastChecked<APWGTerrainManager>(GetOwner());
 	TArray<FPWGFoliageMask> Previous, Current;
 	auto Collect = [&](const FEntry& Entry, TArray<FPWGFoliageMask>& Foliage)
 	{
+		if (this==Manager.ModifierRegistry.Get() && Entry.Record.ProviderId.IsNone()) TravelBounds.Add(Entry.Bounds);
 		const auto Height = PWGRegistry::HeightBounds(Entry.Record,Entry.Core);
 		const auto Mask = PWGRegistry::MaskBounds(Entry.Record,Entry.Core);
 		if (Height.bIsValid) Heights.Add(Height);
 		if (Mask.bIsValid) Masks.Add(Mask);
-		if (Entry.Record.Profile.bSuppressFoliage) Foliage.Emplace(Entry.Record,Entry.Core);
+		if (Entry.Record.Profile.bSuppressFoliage || Entry.Record.BankWetCoreCm>=0.) Foliage.Emplace(Entry.Record,Entry.Core);
 	};
+	if (!Additions.IsEmpty()) RefreshIndex(Library()->Registry);
 	for (FGuid Id : RemoveIds)
 	{
 		const auto& Entry = Entries.FindChecked(Id);
+		if (bReuseUnchanged)
+		{
+			const auto* Next = Additions.Find(Id);
+			if (Next && Entry.Record.BankWetCoreCm == Next->Record.BankWetCoreCm &&
+				FPWGModifierRecord::StaticStruct()->CompareScriptStruct(&Entry.Record,&Next->Record,0))
+			{
+				Additions.Remove(Id);
+				continue;
+			}
+		}
 		Collect(Entry,Previous);
 		Index(Entry,false);
 		Entries.Remove(Id);
 	}
-	if (!Additions.IsEmpty()) RefreshIndex(Library()->Registry);
 	for (auto& Pair : Additions)
 	{
 		Collect(Pair.Value,Current);
@@ -423,7 +548,7 @@ void UPWGModifierRegistry::ApplyBatch(const TArray<FGuid>& RemoveIds, TMap<FGuid
 		Entries.Add(Pair.Key,MoveTemp(Pair.Value));
 	}
 	++Revision;
-	auto& Manager = *CastChecked<APWGTerrainManager>(GetOwner());
+	Manager.InvalidateTravelAreas(TravelBounds);
 	Manager.RefreshModifierAreas(Heights,Masks);
 	FPWGFoliageMask::RefreshBatch(Manager,Previous,Current);
 }
@@ -439,6 +564,9 @@ int32 UPWGModifierRegistry::ClearModifiers(EPWGModifierScope Scope)
 			(!bSaved && Scope == EPWGModifierScope::TransientOnly)) Ids.Add(Pair.Key);
 	}
 	ApplyBatch(Ids,{});
+	if (Scope!=EPWGModifierScope::Persistent)
+		if (auto* Manager=Cast<APWGTerrainManager>(GetOwner()); Manager && Manager->ModifierRegistry==this)
+			Manager->ClearRiverCarving();
 	return Ids.Num();
 }
 
@@ -545,12 +673,16 @@ FPWGModifierRestoreResult UPWGModifierRegistry::RestoreModifierState(const FPWGM
 	Result.Removed = RemoveIds.Num();
 	Result.Restored = Staged.Num();
 	ApplyBatch(RemoveIds,MoveTemp(Staged));
+	if (!bKeepTransient)
+		if (auto* Manager=Cast<APWGTerrainManager>(GetOwner()); Manager && Manager->ModifierRegistry==this)
+			Manager->ClearRiverCarving();
 	Result.bSuccess = true;
 	return Result;
 }
 
 void UPWGModifierRegistry::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ShoreMasks = nullptr;
 	Cells.Reset();
 	Overflow.Reset();
 	Entries.Reset();

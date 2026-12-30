@@ -36,6 +36,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Terrain Modifiers")
 	FGameplayTagContainer FoliageTags;
 
+	/** Restrict this layer to wet hydrology footprints and their banks. Zero disables the filter. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Hydrology", meta=(ClampMin="0", ClampMax="1"))
+	float MinimumBankWetness = 0.f;
+
 	/** Target spacing between clumps. Limited to 320 cells per axis. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Placement", meta = (ClampMin = "1"))
 	float Spacing = 100.f;

@@ -1,0 +1,4 @@
+capture,cold,through_publication_ms,peak_game_frame,frame_ms_at_game_peak,peak_game_ms,gpu_ms_at_game_peak,max_frame_ms
+Profile(20261230_164851).csv,True,1832.04,54,1525.3582,1550.9833,17.9275,1525.3582
+Profile(20261230_164904).csv,False,406.34,40,389.2732,391.7224,17.4482,446.6794
+Profile(20261230_164915).csv,False,419.89,40,407.4713,406.1759,18.1186,451.8035

@@ -309,6 +309,10 @@ struct PROCEDURALWORLDGENERATION_API FPWGRegistrySettings
 {
 	GENERATED_BODY()
 
+	/** Keep identical procedural records indexed and refresh only changed footprints on publication. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Publication")
+	bool bReuseUnchangedProceduralRecords = true;
+
 	/** World-space grid independent of loaded chunks. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Index", meta=(ClampMin="1", Units="cm"))
 	float CellSize = 3200.f;
@@ -344,6 +348,16 @@ struct PROCEDURALWORLDGENERATION_API FPWGModifierRecord
 	/** Resolved on registration for flatten operations, in world cm before offset. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Modifier")
 	double FoundationHeight = 0.;
+
+	/** Runtime ownership is assigned only by the procedural corridor provider. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Modifier")
+	FName ProviderId = NAME_None;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Modifier", meta=(Units="cm"))
+	double ProviderCutLimit = 0.;
+
+	/** Negative for conventional modifier wetness falloff. */
+	double BankWetCoreCm = -1.;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Modifier")
 	FPWGModifierRequest Request;

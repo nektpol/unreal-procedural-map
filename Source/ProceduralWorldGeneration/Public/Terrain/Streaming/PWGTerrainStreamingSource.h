@@ -27,6 +27,10 @@ struct PROCEDURALWORLDGENERATION_API FTerrainStreamingSource
 		meta = (ToolTip = "Requests collision for chunks covered by this source when collision generation is enabled."))
 	bool bRequiresCollision = false;
 
+	/** Keeps published terrain collision available to the local navigation generator. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Navigation")
+	bool bRequiresNavigation = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite,
 		meta = (ClampMin = "0", ClampMax = "6",
 			ToolTip = "Visual detail requested when this source requires visible terrain. LOD 0 is the most detailed."))

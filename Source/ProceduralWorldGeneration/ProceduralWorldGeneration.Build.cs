@@ -30,6 +30,7 @@ public class ProceduralWorldGeneration : ModuleRules
 			{
 				"Projects",
 				"PhysicsCore",
+				"NavigationSystem",
 				"Slate",
 				"SlateCore",
 				"RHI",

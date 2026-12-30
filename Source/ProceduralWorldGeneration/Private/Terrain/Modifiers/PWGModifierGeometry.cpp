@@ -1,5 +1,6 @@
 // Developed by Neko Creative Technologies
 #include "Terrain/Modifiers/PWGModifierGeometry.h"
+#include "Terrain/Modifiers/PWGSectionWeight.h"
 #include "Components/SplineComponent.h"
 
 namespace PWGGeometry
@@ -133,6 +134,12 @@ bool UPWGModifierGeometry::SampleModifier(const FPWGModifierRecord& Record, FVec
 	Sample.Influence = HeightWeight*P.Strength;
 	Sample.WetnessFalloff = P.WetnessReach > 0.f ?
 		Weight(Record.EdgeFalloff,Sample.SignedDistance/P.WetnessReach) : Sample.Falloff;
+	if (Record.BankWetCoreCm >= 0.)
+	{
+		const double Fade = P.WetnessReach - Record.BankWetCoreCm;
+		Sample.WetnessFalloff = Sample.SignedDistance <= Record.BankWetCoreCm ? 1.f :
+			(Fade > 0. ? Weight(Record.EdgeFalloff,(Sample.SignedDistance-Record.BankWetCoreCm)/Fade) : 0.f);
+	}
 	return FMath::IsFinite(Sample.SignedDistance);
 }
 

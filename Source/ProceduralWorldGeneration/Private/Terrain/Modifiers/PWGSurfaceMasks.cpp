@@ -72,6 +72,7 @@ FPWGEnvironmentMask UPWGModifierRegistry::SampleEnvironmentMask(FVector2D WorldX
 		if (R.Profile.HasSurfaceMask() && UPWGModifierGeometry::SampleModifier(R,WorldXY,S))
 			PWGMasks::Combine(Result,R.Profile,S);
 	}
+	if (ShoreMasks) Result.Wetness = FMath::Max(Result.Wetness,ShoreMasks->SampleEnvironmentMask(WorldXY).Wetness);
 	return Result;
 }
 
@@ -79,22 +80,27 @@ void UPWGModifierRegistry::CaptureSurfaceMasks(FPWGSurfacePlan& Plan, const FBox
 {
 	check(IsInGameThread());
 	Plan.BuildPatch = {};
-	if (!Plan.Cells || Entries.IsEmpty() || Area.GetSize().GetMin() <= 0.) return;
+	if (!Plan.Cells || (Entries.IsEmpty() && !ShoreMasks) || Area.GetSize().GetMin() <= 0.) return;
 	Resolution = FMath::Clamp(Resolution,1,1024);
 	TArray<PWGMasks::FBrush> Brushes;
 	FBox2D Region(ForceInit);
-	for (FGuid Id : GetModifiersInArea(Area.Min,Area.Max))
+	auto Gather = [&](const UPWGModifierRegistry& Source)
 	{
-		const auto& Entry = Entries.FindChecked(Id);
-		const auto& P = Entry.Record.Profile;
-		if (!P.HasSurfaceMask()) continue;
-		const FBox2D Bounds = Entry.Core.ExpandBy(P.MaskReach());
-		if (!Area.Intersect(Bounds)) continue;
-		const int32 Index = P.SurfaceId.IsNone() ? INDEX_NONE :
-			Plan.Table.IndexOfByPredicate([&](const auto& Row){return Row.SurfaceId == P.SurfaceId;});
-		Brushes.Add(PWGMasks::FBrush{Bounds,Entry.Record,Index});
-		Region += Area.Overlap(Bounds);
-	}
+		for (FGuid Id : Source.GetModifiersInArea(Area.Min,Area.Max))
+		{
+			const auto& Entry = Source.Entries.FindChecked(Id);
+			const auto& P = Entry.Record.Profile;
+			if (!P.HasSurfaceMask()) continue;
+			const FBox2D Bounds = Entry.Core.ExpandBy(P.MaskReach());
+			if (!Area.Intersect(Bounds)) continue;
+			const int32 Index = P.SurfaceId.IsNone() ? INDEX_NONE :
+				Plan.Table.IndexOfByPredicate([&](const auto& Row){return Row.SurfaceId == P.SurfaceId;});
+			Brushes.Add(PWGMasks::FBrush{Bounds,Entry.Record,Index});
+			Region += Area.Overlap(Bounds);
+		}
+	};
+	Gather(*this);
+	if (ShoreMasks) Gather(*ShoreMasks);
 	if (Brushes.IsEmpty()) return;
 	Plan.BuildPatch = [Brushes=MoveTemp(Brushes),Area,Region,Resolution](FPWGSurfacePatch& Patch)
 	{

@@ -94,7 +94,7 @@ void FPWGHeightEdits::PreviewCorridor(const APWGTerrainManager& Manager, const F
 				FTerrainSurfaceData Surface;
 				FPWGModifierSample Sample;
 				double Result;
-				if (!Manager.EvaluateSurfaceInternal(XY,Surface,true,Record.Request.ModifierId) ||
+				if (!Manager.EvaluateSurfaceInternal(XY,Surface,Record.ProviderId.IsNone(),Record.Request.ModifierId) ||
 					!UPWGModifierGeometry::EvaluateCorridorHeight(Record,XY,Surface.Height,Result,Sample))
 				{
 					Out.Issues.Add(Issue::TerrainUnavailable);

@@ -10,6 +10,7 @@ struct FChunkStreamingRequirements
 	bool bRequired = false;
 	bool bRequiresVisual = false;
 	bool bRequiresCollision = false;
+	bool bRequiresNavigation = false;
 
 	int32 VisualLOD = INDEX_NONE;
 

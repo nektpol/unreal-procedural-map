@@ -6,11 +6,27 @@
 #include "Profiling/PWGTerrainProfilingScope.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
+void APWGTerrainChunk::SetNavigationRequired(bool bRequired)
+{
+	if (bNavigationRequired == bRequired) return;
+	bNavigationRequired = bRequired;
+	for (int32 Index = 0; Index < GetCollisionTileCount(); ++Index)
+	{
+		auto& Tile = PublishedTile(Index);
+		Tile->SetCanEverAffectNavigation(bRequired && Tile->IsQueryCollisionEnabled());
+	}
+}
+
 void APWGTerrainChunk::EnableCollisionTiles(ECollisionEnabled::Type Mode)
 {
 	if (CollisionMesh->GetCollisionEnabled() == Mode) return;
 	CollisionMesh->SetCollisionEnabled(Mode);
-	for (auto& Tile : ExtraCollisionTiles) Tile->SetCollisionEnabled(Mode);
+	CollisionMesh->SetCanEverAffectNavigation(bNavigationRequired && Mode != ECollisionEnabled::NoCollision);
+	for (auto& Tile : ExtraCollisionTiles)
+	{
+		Tile->SetCollisionEnabled(Mode);
+		Tile->SetCanEverAffectNavigation(bNavigationRequired && Mode != ECollisionEnabled::NoCollision);
+	}
 }
 
 void APWGTerrainChunk::ClearExtraCollision()
@@ -148,8 +164,10 @@ void APWGTerrainChunk::PublishCollisionCook()
 		auto& Old = PublishedTile(I);
 		Next->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 		Next->RecreatePhysicsState();
+		Next->SetCanEverAffectNavigation(bNavigationRequired);
 		if (Old)
 		{
+			Old->SetCanEverAffectNavigation(false);
 			Old->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			Old->ClearAllMeshSections();
 		}

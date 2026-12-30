@@ -1,0 +1,144 @@
+{
+  "publication": [
+    {
+      "enabled": true,
+      "cold": true,
+      "submit_ms": 0.2201999886892736,
+      "elapsed_ms": 589.1580000170507,
+      "max_tick_gap_ms": 305.12720003025606
+    },
+    {
+      "enabled": true,
+      "cold": true,
+      "submit_ms": 0.30239997431635857,
+      "elapsed_ms": 563.6446999851614,
+      "max_tick_gap_ms": 296.38680000789464
+    },
+    {
+      "enabled": false,
+      "cold": false,
+      "submit_ms": 53.774099971633404,
+      "elapsed_ms": 53.786000004038215,
+      "max_tick_gap_ms": 0
+    },
+    {
+      "enabled": true,
+      "cold": false,
+      "submit_ms": 0.18169998656958342,
+      "elapsed_ms": 1518.431700009387,
+      "max_tick_gap_ms": 1518.229599983897
+    },
+    {
+      "enabled": true,
+      "cold": false,
+      "submit_ms": 0.18560001626610756,
+      "elapsed_ms": 394.02200002223253,
+      "max_tick_gap_ms": 393.81760003743693
+    },
+    {
+      "enabled": false,
+      "cold": false,
+      "submit_ms": 61.60989997442812,
+      "elapsed_ms": 61.622099950909615,
+      "max_tick_gap_ms": 0
+    }
+  ],
+  "travel": [
+    {
+      "offset": 0,
+      "lod": 0,
+      "region": [
+        -1,
+        -1
+      ]
+    },
+    {
+      "offset": 2,
+      "lod": 1,
+      "region": [
+        -1,
+        -1
+      ]
+    },
+    {
+      "offset": 4,
+      "lod": 3,
+      "region": [
+        -1,
+        -1
+      ]
+    },
+    {
+      "offset": 7,
+      "lod": -1,
+      "region": [
+        -1,
+        -1
+      ]
+    },
+    {
+      "offset": 18,
+      "lod": -1,
+      "region": [
+        0,
+        -1
+      ]
+    },
+    {
+      "offset": 40,
+      "lod": -1,
+      "region": [
+        1,
+        -1
+      ]
+    },
+    {
+      "offset": -18,
+      "lod": -1,
+      "region": [
+        -2,
+        -1
+      ]
+    },
+    {
+      "offset": 0,
+      "lod": 0,
+      "region": [
+        -1,
+        -1
+      ]
+    }
+  ],
+  "captures": [
+    [
+      "off",
+      "Profile(20261230_164635).csv"
+    ],
+    [
+      "on",
+      "Profile(20261230_164653).csv"
+    ],
+    [
+      "on",
+      "Profile(20261230_164710).csv"
+    ],
+    [
+      "off",
+      "Profile(20261230_164727).csv"
+    ]
+  ],
+  "viewport": [
+    2140,
+    1222
+  ],
+  "links": 1587,
+  "seams": 7,
+  "probe_link": 404,
+  "region_stride_cm": 400000.0,
+  "query_batch_count": 100,
+  "query_batch_ms": 7.366900041233748,
+  "capture_origin_cm": [
+    -240000.0,
+    -72000.0
+  ]
+}

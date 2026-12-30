@@ -1,6 +1,7 @@
 // Developed by Neko Creative Technologies
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Hydrology/PWGHydrologyLibrary.h"
 #include "Engine/World.h"
 #include "Engine/StaticMesh.h"
 #include "ProceduralMeshComponent.h"
@@ -119,6 +120,41 @@ bool FPWGFoliageMaskTest::RunTest(const FString& Parameters)
 	Profile.bSuppressFoliage = false;
 	TestTrue(TEXT("Disable"),Registry->UpdateModifier(R,Decision));
 	TestTrue(TEXT("Restored after disable"),Locations(0)==Base && Locations(1)==Extra);
+	// Exact bank wetness, matching foliage tags and positive riparian placement all
+	// use the same footprint, including when a previously dry chunk gains a bank.
+	auto* Bank = NewObject<UPWGWaterEnvironment>();
+	Bank->MoistureStrength = .8f;
+	Bank->WetBandMeters = 1.f;
+	Bank->MoistureReachMeters = 4.f;
+	Bank->FoliageTags = Grass->FoliageTags;
+	FPWGModifierRecord Lake;
+	Lake.Profile.Shape = EPWGModifierShape::Box;
+	Lake.Profile.Length = Lake.Profile.Width = 600;
+	Lake.Request.ModifierId = FGuid(1,2,3,4);
+	Lake.Request.Points.AddDefaulted_GetRef().Position = Center;
+	Bank->ApplyBankSettings(Lake);
+	Flower->MinimumBankWetness = .4f;
+	Chunk->RefreshGrass();
+	TestTrue(TEXT("Bank-only species absent on dry ground"),Locations(1).IsEmpty());
+	Registry->ReplaceShoreMasks({Lake});
+	// This fixture has a hand-built section and no streaming scheduler. In PIE,
+	// publishing the pending surface mask calls RefreshGrass on the new mesh.
+	Chunk->RefreshGrass();
+	const FVector2D XY(Center);
+	TestEqual(TEXT("Full strength throughout wet band"),Registry->SampleEnvironmentMask(XY+FVector2D(400,0)).Wetness,.8f);
+	TestEqual(TEXT("Fade at half moisture reach"),Registry->SampleEnvironmentMask(XY+FVector2D(600,0)).Wetness,.4f);
+	TestEqual(TEXT("Dry beyond reach"),Registry->SampleEnvironmentMask(XY+FVector2D(801,0)).Wetness,0.f);
+	TestTrue(TEXT("Shore clears tagged grass"),Registry->IsFoliageSuppressed(XY,Grass));
+	TestFalse(TEXT("Shore permits wetland flower"),Registry->IsFoliageSuppressed(XY,Flower));
+	auto WetFlowers = Extra.FilterByPredicate([&](FVector Point){
+		return Registry->SampleEnvironmentMask(FVector2D(Point)).Wetness>=Flower->MinimumBankWetness;
+	});
+	TestTrue(TEXT("Wetland species uses stable subset of base candidates"),
+		WetFlowers.Num()>0 && WetFlowers.Num()<Extra.Num() && Locations(1)==WetFlowers);
+	TestTrue(TEXT("Shore does not register road contacts"),!Registry->GetModifiersInArea(XY,XY).Contains(Lake.Request.ModifierId));
+	Registry->ReplaceShoreMasks({});
+	Chunk->RefreshGrass();
+	TestTrue(TEXT("Removal restores dry vegetation"),Locations(0)==Base && Locations(1).IsEmpty());
 	World->DestroyWorld(false);
 	return true;
 }

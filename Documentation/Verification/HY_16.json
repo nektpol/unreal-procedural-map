@@ -1,0 +1,32 @@
+{
+  "passes": [
+    "off",
+    "on",
+    "on",
+    "off"
+  ],
+  "lead_frames": 120,
+  "leg_frames": 180,
+  "tail_frames": 30,
+  "step_cm": 400,
+  "capture_gap_frames": 60,
+  "still_start": 20,
+  "still_end": 110,
+  "chunk_offsets": [
+    0,
+    2,
+    4,
+    7,
+    18,
+    40,
+    -18,
+    0
+  ],
+  "query_repetitions": 100,
+  "minimum_cut_cm": 100,
+  "minimum_probe_width_m": 4,
+  "capture_near_river": true,
+  "publication_centers_x": [0, 0, 0],
+  "publication_lead_frames": 40,
+  "publication_capture_frames": 180
+}

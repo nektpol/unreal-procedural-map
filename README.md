@@ -19,6 +19,106 @@ Procedural World Generation (PWG) is an Unreal Engine plugin for generating and 
 
 The runtime and editor modules were built with Unreal Engine 5.8. For native integration, add `ProceduralWorldGeneration` to the consuming module’s dependencies.
 
+## Hydrology (HY 01)
+
+Select **PWG Manager → Hydrology → Hydrology Library**. The development example is `/ProceduralWorldGeneration/Hydrology/DA_PWG_Hydrology`. Duplicate it and any profiles you want to edit independently. Editing a shared reference affects every profile that uses it. **Enable Hydrology** opts into generated river carving. The legacy water plane is unchanged.
+
+- **Generation** sets region span as cells per region × sample spacing in meters. The example uses 125 × 32 m for 4 km regions. A future sampler will use 126 samples along each axis including both boundaries. This asset also stores seed offset, cache budget, prefetch distance and concurrency.
+- **Drainage** stores rainfall influence, density, minimum catchment and length, lake area, evaporation, closed basin policy, carving limit and waterfall controls. These settings are inputs for subsequent stages.
+- **Rivers** select by normalized flow index, independent of list order. **Select River** clamps finite input to [0,1] and returns the highest qualifying minimum. The supplied Stream, Creek, Main and Large profiles start at 0, 0.2, 0.5 and 0.8. Each uses an editable open carve corridor ID from the manager's modifier library. Width and depth curves are optional multipliers for path refinement.
+- **Lakes** use **Select Lake** with meters above sea level. The highest qualifying lower bound wins. The lowest profile also covers elevations below its threshold. The example switches from Lowland to Mountain at 60 m. Selection thresholds do not set a lake's waterline.
+- **Ocean** references a separate water definition. The existing generation water level remains in Unreal centimeters relative to the chunk origin. Profile dimensions use meters and speeds use meters per second.
+- **Appearance** supplies material, shallow and deep colors, foam and animation scale. **Environment** controls wet bands, moisture reach, strength and a future flood margin. Water Type is an extensible classification such as Freshwater. Construction and crossing rules belong to the game.
+
+To add a river, duplicate a river definition, give it a unique **Water ID** and **Minimum Flow**, and add it to **Rivers**. Keep the zero threshold. Call **Validate Hydrology** on the library with the manager's **Modifier Library** and inspect the errors. **Find Water Definition** resolves stable IDs across rivers, lakes and ocean. These are profile IDs, separate from future generated water body IDs. Selection works without loaded terrain. It does not compute flow or elevation.
+
+### Regional sampling (HY 02)
+
+Explicit preview queries work with **Enable Hydrology** off. With the switch off, Generate Terrain Chunks clears procedural channels. The grid captures original terrain and regional climate before roads, channel carving or local moisture masks. The generation asset's seed offset seeds path meander. Sampling retains the terrain and climate seeds so its heights match the ground before edits.
+
+1. Call **Locate Hydrology Region** with world XY in cm. Regions start at the world origin, grow along +X and +Y and use floor division. Each region owns its minimum edges. The adjacent region owns an exact maximum edge.
+2. Call **Request Hydrology Grid** on the manager. Keep the returned object in a Blueprint variable. Check the error string on a null result. Concurrent work and active sample storage are limited by **Max Concurrent Regions** and **Cache Budget MiB**. The budget reserves node arrays, drainage results and solver scratch arrays, excluding allocator overhead and worker snapshots.
+3. Poll **Get Grid State** on subsequent frames. Only Ready handles expose samples. **Read Grid Node** accepts indices from 0 through Cells Per Region inclusive. Both regions store the shared boundary at identical global coordinates. **Sample Grid** returns a bilinear estimate inside the inclusive bounds.
+4. Use **Sample Natural Hydrology** for a direct, full terrain resolution baseline at arbitrary XY. Altitude is in meters relative to **Sea Level Cm**. Temperature, precipitation and moisture are normalized. Use the existing modified terrain queries for the actual road grade.
+5. Call **Cancel Grid** to release an old result or stop pending work. A worker finishing its row may briefly hold its reservation. Existing grids remain snapshots after settings change. Request new handles when changing the world or generation parameters. This stage does not prefetch or retain a shared regional cache.
+
+The default 125 cells at 32 m produce 126 × 126 nodes (254,016 bytes of sample data). [PIE verification](Documentation/Verification/verify_hydrology_grid.py) uses the TM 12 road and checks boundaries, unloaded terrain and regeneration after grading.
+
+### Regional drainage (HY 03)
+
+Open **DA_HYD_Drainage** or assign your own Drainage asset in the hydrology library. Request a fresh grid after edits. An unassigned asset or disabled **Compute Drainage** gives a sampling-only grid.
+
+- **Allow Diagonal Flow** selects eight neighbors instead of four. Each cell follows the steepest downhill grade using actual step distance. Exact ties prefer east, north, west, south, then NE, NW, SW, SE.
+- **Route Flats** connects equal-height cells to the nearest downhill step within the region. An enclosed flat has one local sink. Disable to leave each cell without a drop as its own sink.
+- **Rainfall Influence** blends uniform input (0) toward local precipitation (1). **Runoff Coefficient** and **Evaporation** control how much reaches the drainage network. Catchment area always counts all upstream cells, including the cell itself.
+- A cell qualifies as a potential channel when accumulated runoff-weighted area times **River Density** reaches **Minimum Catchment Km2**. This marks candidates only.
+
+Once Ready, use **Read Drainage Cell** and **Get Drainage Summary**. A default grid owns 125 × 125 cells. Use the lower X/Y node for each cell. Follow Downstream Step to the next cell, or group by region and Watershed Outlet. A Region Exit points one step outside the grid. A Sink stays in place. For cross-region flow, request a connected grid. Keep natural flow separate from road grading when evaluating future crossings.
+
+### Basins, lakes and spill points (HY 04)
+
+On **DA_HYD_Drainage**, enable **Compute Drainage** and **Compute Basins**, then request a new grid. The original drainage remains available. Basin analysis finds the lowest level at which each depression could overflow to the regional exterior. It uses the same four or eight neighbors as drainage and routes across the filled surface even when raw flat routing is off.
+
+1. Choose **Minimum Lake Area M2** and **Minimum Lake Depth Meters**. The latter tests the deepest point. Each default 32 m cell covers 1,024 m², so the example 500 m² minimum permits a single cell. Raise the area threshold above one cell to exclude those ponds.
+2. Add lake definitions to the library. **Minimum Elevation Meters** selects a profile using the spill elevation relative to sea level. **Maximum Depth Meters** rejects basins deeper than the selected profile permits. Small, shallow, overdeep or unprofiled depressions still pass flow through their spill points.
+3. For an enclosed lake, disable **Allow Outlets** on its profile and enable **Allow Closed Basins** on the drainage asset. Disabling **Allow Closed Basins** forces overflow globally. The potential spill remains queryable in either case.
+4. Once Ready, use **Get Basin Summary**, **Read Basin** and **Read Basin Cell**. An empty Lake ID indicates a depression without a lake profile. Use the basin cell's Flow for accumulation after overflow. Sea-connected cells and closed lakes terminate flow.
+
+This models potential coverage at spill capacity. It does not simulate filling over time, change terrain or render water. Results depend on the outside sample ring of the selected window. For future roads, compare the edited road elevation with the natural spill surface and check the lake ID or sea flag before treating a location as water.
+
+### Regional river network (HY 05)
+
+Enable **Compute Drainage**, **Compute Basins** and **Compute River Network** on the drainage asset and assign river definitions in the library. Request a fresh grid after edits. The worker snapshots these inputs and builds a directed network from the resolved flow.
+
+- **Minimum Catchment Km2** and **River Density** select potential channel cells. A path qualifies if its distance to a lake, sea or regional exit reaches **Minimum River Length Meters**. Diagonal steps use their true lengths. Tributaries share the downstream path, which counts once in total network length.
+- Each segment uses its own runoff area divided by **Full Flow Runoff Km2**, capped at one. This scale is independent of request order and other regions. The highest qualifying **Minimum Flow** selects a river profile. Include a profile at zero.
+- Lakes terminate incoming paths. Eligible open lakes can begin a separate path at their spill link. Closed lakes never emit channels. Unclassified depressions pass resolved flow through.
+- Once Ready, use **Get River Network Summary** and **Read River Segment**. **Find River Segment** looks up the outgoing segment for a local cell. Start at an upstream count of zero and follow **Downstream Index** until -1. Counts above one mark confluences. Use **End Type** to distinguish lake mouths, sea mouths and provisional region exits.
+
+These are regional grid paths. Short paths at the edge can be filtered at the outer window boundary. Geometry, channel carving and road crossing decisions are separate stages. Use the natural paths for future crossing analysis.
+
+### Regional connections and cache (HY 06)
+
+1. Call **Request Connected Hydrology Grid** on the manager with a fixed **Center Region** for the planning area. **Prefetch Rings** on the generation asset sets how many surrounding regions to solve. Zero is a single region. One gives 3 × 3 regions, or 12 × 12 km with the example settings. This is an explicit request independent of camera or terrain streaming.
+2. Keep the handle and wait for Ready. Use **Region To Grid Cell** to translate a region and its local cell into coordinates for the existing flow, lake and river queries. **Grid To Region Cell** translates back. **Region** is the lower corner region, **Region Stride** is the original width, and **Cells Per Region** on this handle is the full grid width.
+3. Trace flow and river indices directly through internal seams. Use one window for all related road crossings. A different center or radius changes the available upstream catchment. Flow leaving the outer edge is provisional. Independent overlapping windows do not exchange runoff.
+4. **Max Cached Grids** limits retained jobs per manager. Zero disables reuse. **Cache Hit** indicates a shared pending or completed job. **Cancel Grid** releases one reader. **Clear Hydrology Cache** releases retained entries while other readers remain valid. Settings affecting the solve are captured automatically on each request. Road and foundation edits leave the natural cache valid.
+
+**Max Concurrent Regions** counts simultaneous jobs, including one job for a connected request. Memory grows with the square of the window width. The cache evicts unused entries under budget pressure. Release handles after use. The original **Request Hydrology Grid** remains a single-region query.
+
+### Hydrology Atlas (HY 07)
+
+Open **Window → PWG Hydrology Atlas**, or enter `pwg.HydrologyAtlas` in the editor console. Select one manager if the editor world contains several. Enter center region X and Y and click **Refresh** after editing inputs. The manager's generation asset controls spacing, region width, surrounding rings and cache reuse. The atlas reads the editor world and never generates terrain chunks or moves the camera.
+
+- **Rivers** shows the resolved network. Use **Next source**, **Next join**, **Next mouth** and **Next crossing** to pin river features in stable segment order. A crossing is a river link through an internal region seam. This is separate from future road crossing analysis.
+- **Lakes** shows sea connectivity, potential lake depth and unclassified depressions. **Next spill** visits lake spill points, including hypothetical spills on closed lakes.
+- **Runoff** uses a logarithmic scale. **Watersheds** colors cells by their terminal coordinates. **Direction** shows compass directions and sinks. Zoom in for white tips on downstream steps.
+- **Raw flow** switches the diagnostic layers and orange trace to the original drainage before basin resolution. Rivers and lakes always show the resolved data. **Seams** and **Markers** control overlays.
+- Hover a cell for its address, elevation, accumulation and feature details. Click to pin the full downstream flow path. The path can cross a lake along resolved drainage even though the incoming river ends there. Scroll to zoom around a cell or use the zoom buttons around the pin. **Fit** restores the whole window and **Clear pin** resumes hover.
+- World Z includes the sea reference. Loaded Z and slope come from the current terrain when available. They can reflect local edits independently of the natural grid. Spill height is relative to sea level. The inspector reports potential storage and runoff area, not simulated water levels or discharge.
+
+### Refined river paths and cross sections (HY 08)
+
+Enable **Refine River Paths** on the drainage asset. It requires the resolved river network. Open **Window → PWG Hydrology Atlas** and use **Refined** in the Rivers view to compare centerlines with grid links. Pin a river cell or use the feature buttons to inspect the segment midpoint dimensions. Pins and downstream traces still follow grid ownership. The map exaggerates thin channels for visibility.
+
+- **Section Spacing Meters** bounds the distance between recommended samples. **Bend Handle Fraction** adjusts how far tangent handles extend along a bend.
+- **Meander Amplitude Cells** controls the maximum lateral movement before applying each profile's **Meander Strength**. **Meander Scale Meters** sets the scale of the world-space noise. The terrain seed and the generation asset's **Seed Offset** seed that field. Use zero amplitude for smoothing without lateral displacement.
+- Each river definition supplies width, depth, bank width per side and speed. **Width By Flow** and **Depth By Flow** are optional positive multiplier curves evaluated at normalized flow. Unassigned curves use 1. **Maximum Carve Meters** caps the resulting center depth. Width and depth transition toward the downstream profile.
+- Each **Channel Modifier ID** resolves to an open carve definition in the manager's modifier library. Its flat core, cross section and edge falloff shape the bed and bank influence. These are geometry queries. They do not register modifiers or change the ground.
+
+Request a fresh grid after editing profiles. **Get River Path Info** reports approximate length and interval count. Use **Sample River Section** at T = k / intervals, including both endpoints. **Sample River Offset** returns world XY, bed depth below the reference surface and bank weight at a signed lateral distance. The right side is positive when looking downstream. Use outer bank positions for future road clearance checks. Absolute water elevation and actual crossing decisions are later stages.
+
+### Procedural river carving (HY 09)
+
+1. Assign the manager's modifier, surface and hydrology libraries. Enable drainage, basins, river network and path refinement. Each river profile must reference a valid open carve corridor. The included RiverChannel uses Path Elevation and the RiverGravel surface.
+2. On the manager enable **Enable Hydrology** and set **Carving Center Region**. Use the same center as the Hydrology Atlas. Prefetch Rings controls the fixed area. Only river links are carved. Lake basins and outer-window continuation are separate concerns.
+3. Click **Rebuild River Carving** or **Generate Terrain Chunks**. The first preserves existing chunks and refreshes affected areas. Generation also starts the provider at Begin Play. Check **River Carving Pending**, **River Carving Error** and **Get River Carving Count**. A finished request means registry publication has completed. Wait for terrain and collision refresh before physics tests.
+4. Use **Clear River Carving** to cancel and remove just this provider. Disable hydrology to keep the next terrain generation from recreating it.
+
+Point width and depth follow refined sections. Path Elevation interpolates resolved surface elevations relative to the sea reference. Exits hold the last known elevation. Existing Ground applies relative cuts. The modifier supplies core shape, falloff, strength, LOD, collision and masks. **Maximum Carve Meters** caps excavation from the original terrain. Surface and foliage behavior use the existing modifier definition. No water mesh is generated. Coarse terrain sampling can miss narrow channels.
+
+**Max Carving Segments** and **Max Carving Points** bound each complete batch. A failed replacement retains the previous channels. Generated entries are transient, use stable global cell IDs and share the spatial registry with authored terrain edits. Existing reject rules prevent publication. Review contacts require an explicit approved call to **Request River Carving**. Grant approval only after reviewing the overlapping edits. The generated bed limits road fill at a crossing. Construction and bridge policy remain game decisions.
+
 ## Terrain modifiers (TM 01–12)
 
 Select **PWG Manager → Terrain Modifiers → Modifier Library**. The development example uses `TerrainModifiers/DA_PWG_Modifiers`. A manager may leave the slot empty. Preparing data does not register an edit.

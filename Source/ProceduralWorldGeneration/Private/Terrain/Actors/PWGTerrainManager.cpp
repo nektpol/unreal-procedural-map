@@ -2,6 +2,8 @@
 
 
 #include "Terrain/Actors/PWGTerrainManager.h"
+#include "Hydrology/PWGPublicationProfile.h"
+#include "Hydrology/PWGHydrologyLibrary.h"
 #include "Terrain/Modifiers/PWGModifierRegistry.h"
 #include "Terrain/Modifiers/PWGHeightEdits.h"
 #include "Terrain/Foliage/PWGGrassBuild.h"
@@ -19,6 +21,7 @@
 #include "Terrain/Surface/PWGTerrainPalette.h"
 #include "NoiseMap/PWGNoiseMap.h"
 #include "Terrain/Actors/PWGTerrainChunk.h"
+#include "ProceduralMeshComponent.h"
 #include "Debug/PWGTerrainDebugSnapshot.h"
 #include "Debug/PWGTerrainDebugComponent.h"
 #include "Profiling/PWGTerrainProfilingScope.h"
@@ -37,7 +40,7 @@ FPWGBiomePreview APWGTerrainManager::MakeBiomePreview() const
 	const auto& P = ChunkGenerationParameters;
 	const auto& Noise = P.NoiseGenerationParameters;
 	return {MakeBiomeSampler(), FPWGTerrainNoiseSampler(Noise),
-		HeightCurve ? HeightCurve->FloatCurve : FRichCurve(), P.MapChunkSize, P.GetScaledCellSize(),
+		HeightCurve ? HeightCurve->FloatCurve : P.HeightCurve, P.MapChunkSize, P.GetScaledCellSize(),
 		P.GetScaledHeightMultiplier(), P.WaterLevel, Noise.bUseRegionalTerrain};
 }
 
@@ -88,6 +91,8 @@ void APWGTerrainManager::BeginPlay()
 void APWGTerrainManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ManagerEndPlay);
+	StopTravelRequests();
+	CancelRiverRequest();
 	StopProfiling();
 	TerrainProfiler.Reset();
 	TerrainRequestTracker.Reset();
@@ -141,7 +146,24 @@ void APWGTerrainManager::GenerateTerrainChunks()
 	InvalidateStreamingRequirements();
 
 	ClearTerrainChunks();
+	RefreshOceanAppearance();
+	if (bEnableHydrology) RebuildRiverCarving();
+	else ClearRiverCarving();
 	UpdateTerrain();
+}
+
+void APWGTerrainManager::RefreshOceanAppearance()
+{
+	const auto* Ocean = bEnableHydrology && HydrologyLibrary ? HydrologyLibrary->Ocean.Get() : nullptr;
+	OceanSurfaceMaterial = Ocean && Ocean->Appearance ? Ocean->Appearance->CreateSurfaceMaterial(this) : nullptr;
+	for (const auto& Pair : TerrainMap)
+	{
+		auto* Chunk=Pair.Value.Get();
+		if (!IsValid(Chunk)) continue;
+		auto* Material=OceanSurfaceMaterial ? OceanSurfaceMaterial.Get() : ChunkGenerationParameters.WaterSurfaceMaterial.Get();
+		Chunk->GenerationParameters.WaterSurfaceMaterial=Material;
+		if (Chunk->bHasWater) Chunk->WaterMesh->SetMaterial(0,Material);
+	}
 }
 
 void APWGTerrainManager::UpdateTerrain()
@@ -252,6 +274,7 @@ void APWGTerrainManager::GenerateMissingChunks()
 
 void APWGTerrainManager::ClearTerrainChunks()
 {
+	CancelRiverRequest();
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_TerrainClear);
 	PWG_PROFILE_SCOPE(TerrainProfiler, TerrainClear);
 
@@ -518,12 +541,14 @@ void APWGTerrainManager::UpdateChunkVisibility()
 
 		int32 DesiredLOD = GetLODForDistanceSquared(DistanceSquared);
 
+		bool bNeedsNavigation = false;
 		bool bNeedsVisual = DesiredLOD != INDEX_NONE;
 		bool bNeedsCollision = bNeedsVisual && DistanceSquared <= CollisionDistanceSquared;
 
 		if (const FChunkStreamingRequirements* Requirements = StreamingRequirements.Find(Pair.Key))
 		{
 			bNeedsCollision |= Requirements->bRequiresCollision;
+			bNeedsNavigation = Requirements->bRequiresNavigation;
 
 			if (Requirements->bRequiresVisual)
 			{
@@ -538,6 +563,7 @@ void APWGTerrainManager::UpdateChunkVisibility()
 		Chunk->SetChunkVisible(bNeedsVisual);
 		Chunk->SetLOD(DesiredLOD);
 		Chunk->SetGrassDistanceSquared(DistanceSquared);
+		Chunk->SetNavigationRequired(bNeedsNavigation);
 		Chunk->SetCollisionRequired(bNeedsCollision);
 	}
 }
@@ -798,6 +824,7 @@ bool APWGTerrainManager::UpdateStreamingSource(const FGuid& SourceID, const FTer
 	if (ExistingSource->WorldLocation == Source.WorldLocation
 		&& ExistingSource->Radius == Source.Radius
 		&& ExistingSource->bRequiresVisual == Source.bRequiresVisual
+		&& ExistingSource->bRequiresNavigation == Source.bRequiresNavigation
 		&& ExistingSource->bRequiresCollision == Source.bRequiresCollision
 		&& ExistingSource->VisualLOD == Source.VisualLOD
 		&& ExistingSource->Priority == Source.Priority)
@@ -964,6 +991,7 @@ void APWGTerrainManager::RefreshModifiedHeights(const FBox2D& Previous, const FB
 
 void APWGTerrainManager::RefreshModifierAreas(TConstArrayView<FBox2D> Heights, TConstArrayView<FBox2D> Masks)
 {
+	CSV_SCOPED_TIMING_STAT(PWGPublication, RefreshTerrain);
 	check(IsInGameThread());
 	if (TerrainMap.IsEmpty() || (Heights.IsEmpty() && Masks.IsEmpty())) return;
 	auto Hits = [](TConstArrayView<FBox2D> Areas, const FBox2D& ChunkBounds)
@@ -1302,7 +1330,8 @@ void APWGTerrainManager::AddStreamingRequirements(const FTerrainStreamingSource&
 
 		const FTerrainGenerationPriority SourcePriority(Source.Priority, 0.0);
 
-		Requirements.AddSource(Source.bRequiresVisual, Source.bRequiresCollision, Source.VisualLOD, SourcePriority);
+		Requirements.bRequiresNavigation |= Source.bRequiresNavigation;
+		Requirements.AddSource(Source.bRequiresVisual, Source.bRequiresCollision || Source.bRequiresNavigation, Source.VisualLOD, SourcePriority);
 
 		return;
 	}
@@ -1334,7 +1363,8 @@ void APWGTerrainManager::AddStreamingRequirements(const FTerrainStreamingSource&
 
 			FChunkStreamingRequirements& Requirements = StreamingRequirements.FindOrAdd(ChunkCoord);
 
-			Requirements.AddSource(Source.bRequiresVisual, Source.bRequiresCollision, Source.VisualLOD, SourcePriority);
+			Requirements.bRequiresNavigation |= Source.bRequiresNavigation;
+			Requirements.AddSource(Source.bRequiresVisual, Source.bRequiresCollision || Source.bRequiresNavigation, Source.VisualLOD, SourcePriority);
 		}
 	}
 }
@@ -1429,6 +1459,7 @@ void APWGTerrainManager::InvalidateStreamingRequirements()
 FChunkGenerationParameters APWGTerrainManager::GetChunkGenerationParameters(const FIntPoint& ChunkCoord) const
 {
 	FChunkGenerationParameters ChunkParams = ChunkGenerationParameters;
+	if (OceanSurfaceMaterial) ChunkParams.WaterSurfaceMaterial = OceanSurfaceMaterial;
 
 	const double SampleSize = ChunkParams.MapChunkSize - 1;
 

@@ -321,6 +321,66 @@ If no rule applies, the surface and climate remain valid with `bHasBiome` false.
 
 ## 8. Data structures and configuration
 
+### Hydrology profiles
+
+Include `Hydrology/PWGHydrologyLibrary.h`. The optional `APWGTerrainManager::HydrologyLibrary` is separate from the opt-in flag `bEnableHydrology`. HY 01 provides configuration only. No terrain sampling, water-level queries or crossings are changed.
+
+| Blueprint function on UPWGHydrologyLibrary | Contract |
+| --- | --- |
+| Validate Hydrology | Pass the owning manager's Modifier Library. Returns success and replaces the error list. Check before selecting profiles. |
+| Select River | Normalized flow, clamped to [0,1]. Selects the greatest minimum at or below the input. |
+| Select Lake | Meters above sea level. Selects the greatest qualifying lower bound or the lowest available profile. |
+| Find Water Definition | Lookup by unique FName across all profiles, including the ocean. Unknown IDs return null. |
+
+Both selectors return null for nonfinite input or empty collections. Use the stable profile key for classification. Multiple water bodies can share a profile.
+
+### Natural hydrology grid
+
+Include `Hydrology/PWGHydrologyGrid.h`. Use the manager on the game thread. Coordinates are world centimeters. Samples contain altitude in meters above the manager's water reference and normalized temperature, precipitation and moisture. Natural inputs exclude the modifier registry, including roads. The HY 01 opt-in flag does not prevent explicit previews.
+
+| Operation | Contract |
+| --- | --- |
+| Locate Hydrology Region | Floor-based (X,Y) key, minimum included and maximum excluded. |
+| Sample Natural Hydrology | Direct terrain-resolution sample at XY. No chunk or region allocation. |
+| Request Hydrology Grid | Returns a transient snapshot handle or null and a reason. Keep a Blueprint reference or native UPROPERTY. A rejected request is not queued. |
+| Get Grid State | Poll on later frames. Pending, Ready, Failed or Cancelled. Never block the game thread waiting for completion. |
+| Read Grid Node | Exact world XY and sample for zero-based local indices through CellsPerRegion inclusive. |
+| Sample Grid | Bilinear estimate inside the closed node rectangle. Returns false outside the grid or before readiness. |
+| Cancel Grid | Discard a pending or ready handle. Always safe to repeat. |
+
+The manager samples a copy of the terrain and climate settings. Refresh after changing inputs. On native workers, `FPWGHydrologyLayout::Build` takes an immutable `FPWGBiomePreview` and returns a row-major array with X varying fastest. Only complete arrays are published. Shared nodes use the global integer lattice before conversion to centimeters.
+
+**HY 03** snapshots the library's Drainage settings on request. With drainage enabled, a Ready grid exposes `ReadDrainageCell(X,Y,OutCell)` for indices in [0, CellsPerRegion) and `GetDrainageSummary(OutSummary)`. Both return false if results are unavailable. Cell (X,Y) owns node (X,Y), excluding the shared positive edges. A one-step halo captures downhill exits. Add DownstreamStep to local coordinates, wrapping the result into the neighboring region for RegionExit. WatershedOutlet is the terminal cell in the current region. Pair it with Region for a regional watershed key.
+
+`CatchmentKm2 = ContributingCells * cellAreaKm2`. Sum `cellAreaKm2 * lerp(1, Precipitation, RainfallInfluence) * RunoffCoefficient * (1 - Evaporation)` upstream to obtain RunoffKm2. This weighted area is independent of RiverDensity and has no time unit. GeneratedRunoffKm2 equals SinkRunoffKm2 plus ExitRunoffKm2 within rounding error. Connected requests include all upstream contributions within their window.
+
+**HY 04** uses a priority flood seeded from the outside sample ring. The minimum escape elevation is the lowest possible maximum terrain elevation along a path out. Values at or below sea level indicate sea connectivity. Original samples and HY 03 flow remain unchanged. The worker snapshots drainage and lake definitions, with additional array space reserved against the existing regional budget.
+
+- `GetBasinSummary(BasinCount,LakeCount,ResolvedFlow)` returns false until Ready or if analysis was disabled. Use `ReadBasin(Index,Basin)` for the zero-based regional records. Indices are local to the result. LakeId identifies a library profile and can repeat.
+- `ReadBasinCell(X,Y,Cell)` uses owned cell coordinates. BasinIndex is -1 on dry ground and sea-connected cells. SurfaceElevationMeters is the ground elevation on dry cells, zero for sea and the spill elevation in depressions. Convert to world Z with `SeaLevelCm + 100 * SurfaceElevationMeters`. DepthMeters is potential depth, including for rejected lake candidates.
+- AreaM2 counts flooded cells times cell area. CapacityM3 integrates depth times area. SpillFrom is inside the depression. SpillTo is the adjacent saddle and can lie in the outside ring. Closed basins retain this hypothetical link but terminate at SpillFrom. TouchesBoundary describes footprint contact only. Even interior spill heights can change after regional stitching.
+- Cell.Flow and ResolvedFlow use the HY 03 units and include potential overflow. The priority flood resolves filled flats to one escape per basin. Sea cells are terminals. Use the sea flag and profile ID when filtering channel candidates. See `Documentation/Verification/verify_basins.py` for the independent elevation and road checks.
+
+**HY 05** publishes a regional directed graph on the same grid job. `GetRiverNetworkSummary` distinguishes a computed empty graph from unavailable results. Disabling drainage, basin analysis or the river network, or leaving Rivers empty, skips the graph. Use `ReadRiverSegment(Index,Segment)` for indices from zero through SegmentCount minus one and `FindRiverSegment(X,Y)` for spatial lookup (-1 if absent). Segments are ordered by Y then X. Pair Region and FromCell for a spatial key. Array indices belong to the current snapshot.
+
+Each edge represents a single step along resolved flow. FromCell and ToCell are local lower-node coordinates. ToCell may be one step outside the grid at a RegionExit. Use the regional origin plus cell coordinates times SpacingCm for world XY. RiverId resolves through FindWaterDefinition. UpstreamCount zero includes lake sources. OutletBasinIndex and MouthBasinIndex refer to this grid's basin array, or -1. Incoming lake edges terminate even when the target cell hosts the next outlet. DistanceToMouthMeters includes the current step. The path length filter uses the full downstream distance before retaining shared tails. TotalLengthMeters counts each step once.
+
+The worker processes candidates in decreasing contributing cell count with equal counts ordered by local index. Retention runs in reverse. No random choices, profile list order or streaming state determine the topology. See `Documentation/Verification/verify_river_network.py` for concurrent request and road checks.
+
+**HY 06** adds `RequestConnectedHydrologyGrid(CenterRegion, Error)`. With R PrefetchRings, the handle starts at Region = CenterRegion − (R,R). Its side in cells is (2R+1) × RegionStride. `RegionToGridCell` accepts owned local indices in [0,RegionStride). `GridToRegionCell` also wraps one step outside the grid for an exit. Shared nodes use global integer coordinates. The original single-region API is equivalent to zero rings.
+
+All solver indices and watershed outlets are relative to the entire window. Only outer exits remain provisional. Use region plus local cell for a spatial address across windows. Use the same window and input snapshot for topology comparisons. The cache stores complete windows in memory and does not stitch independently requested windows or prefetch on movement.
+
+A matching snapshot reuses work, including pending jobs. `bCacheHit` describes reuse at dispatch. Cache keys include window geometry, noise, height curve, climate, biome rules and captured solver settings and profiles. Profile order is canonical. Cache and concurrency limits, road edits and camera state are excluded. Strong references are retained in least-recently-used order per manager. All live jobs remain subject to the array budget, even after `ClearHydrologyCache`. Snapshot keys and allocator overhead are outside that budget. The last reader leaving a pending job signals cancellation. See `Documentation/Verification/verify_connected_grid.py`.
+
+**HY 08** uses the HY 05 segment index. `GetRiverPathInfo(Index,LengthMeters,Intervals)` returns false for an unavailable path. The original network summary and distance to mouth retain grid distances. Refined length is an approximate arc length. The recommended subdivision count bounds chord lengths using the maximum cubic derivative. `SampleRiverSection(Index,T,Section)` evaluates the cubic parameter in [0,1], which is generally nonuniform in distance. World positions are XY centimeters. Tangent and Right are unit vectors. Width is the full channel span and bank width is per side. Adjacent segments share center and dimensions. Tributaries preserve their approach angles at junctions.
+
+**HY 09** turns the manager's fixed connected grid into transient open corridors. With `bEnableHydrology` set, `GenerateTerrainChunks` queues `RebuildRiverCarving`. Call `RequestRiverCarving(false)` for a local refresh. Passing true approves all review contacts for that batch. Hard rejections always apply. Check `bRiverCarvingPending` and `RiverCarvingError`, then use terrain readiness for the loaded mesh and collision. `ClearRiverCarving` cancels outstanding work and removes provider entries. Active IDs derive from the global lattice address of the originating cell. `GetRiverCarvingCount` reports committed entries even if the latest replacement failed.
+
+The grid runs asynchronously. Conversion, contact checks and the atomic registry replacement run on the game thread. The drainage asset's segment and sample caps are independent of grid memory and the modifier library's per-corridor point limit. Provider records use the selected segment's modifier curves and per-point width/depth scales. Height cuts use the natural reference, are clamped before strength and falloff, and cannot add together at joins. See `Documentation/Verification/verify_river_carving.py` for the development PIE checks.
+
+`SampleRiverOffset(Index,T,OffsetMeters,WorldCm,BedDepthMeters,BankWeight)` uses positive offsets to the right. Bed depth is positive down and reaches zero at the channel edge. Weight is one inside the channel and fades over the bank. Cross section and bank curves use the same normalized evaluation as the terrain modifier. The path solver snapshots curves and profiles on the game thread. The cache key includes those values and the refinement settings. See `Documentation/Verification/verify_river_paths.py` for sampling, alignment and cold road regression checks.
+
 ### FTerrainSurfaceData
 
 | Field | Type | Meaning |
@@ -561,3 +621,17 @@ if (SourceID.IsValid())
 
 ---
 *End of API reference.*
+
+**HY 10** publishes water geometry when a river carving batch succeeds. Enable Generate Water Geometry on the drainage definition and set Max Water Vertices to budget the combined river and lake mesh. Sample River Section returns Water Level Cm in world coordinates. Accepted lake cells use their basin spill elevation. The water material comes from each river or lake definition's Appearance. Clear River Carving clears the published surface. A rejected replacement retains the previous mesh.
+
+**HY 11** groups generated water by appearance asset. Rebuild River Carving after editing a river or lake appearance. Generate Terrain Chunks also refreshes the shared coastal appearance when hydrology is enabled. Foam and wave animation multipliers scale the assigned material instance's authored values. The shared master reads world XY in metres from UV0 and river velocity in metres per second from UV1. CurrentWavelengthMeters and CurrentNormalStrength are instance parameters. Lakes supply zero velocity. Sample River Section continues to return the geometric water elevation.
+
+**HY 12** reads Environment from each river, accepted lake and sea-connected coastal definition. Wet Band Meters gives the full Moisture Strength outside the water footprint. Moisture Reach Meters is the additional falloff. The modifier registry's Sample Environment Mask reports the strongest overlapping wetness. Terrain surface patches consume the same contributions. Enable Suppress Foliage and select tags or leave tags empty for all layers. Foliage Clearance Meters extends beyond the footprint. A foliage definition with Minimum Bank Wetness above zero only generates clumps where the hydrology contribution meets its threshold. Existing biome and slope filters still apply. Max Bank Spans on the drainage asset limits the lake and coast staging budget independently of water rendering. Rebuild River Carving to publish edits.
+
+**HY 13** adds Query Local Water and Analyze Road Water Crossings to the terrain manager. First publish the planning window with Rebuild River Carving. Point queries distinguish dry ground from unavailable coverage. Overlaps report the highest water surface with river, lake, then coast precedence at equal height. Depth is the nonnegative difference from the current procedural terrain height. The velocity is world XY in metres per second. Centerline points must have finite world-space XYZ in cm and positive horizontal leg length. Results report positive-length footprint intersections ordered by horizontal travel distance, merged by contiguous water definition and kind. Minimum clearance is signed road Z minus local water Z across the whole span. The required clearance is the larger of Road Freeboard Meters and the environment's Flood Margin Meters. Roads entirely on dry ground return an empty successful result. Out-of-window and over-budget requests fail without partial results. The index is published independently of visible geometry. Lake and coastal resolution follows the regional grid. Analysis is for the supplied centerline. The caller chooses its design elevation and represents curves with polyline samples.
+
+**HY 14** adds Rapid Intensity, Waterfall Intensity and Confluence Intensity to Sample River Section. Rapid Start Grade and Rapid Full Grade use drop/run. Waterfall Drop Meters and Waterfall Minimum Grade must both be met. Waterfall Face Meters is rounded up to whole path sections. Confluence Mix Meters fades from the junction on immediately adjacent links. The shared master reads whitewater and junction weights from UV2. WhitewaterPatternMeters and ConfluenceFoamScale are material-instance controls. Appearance Foam Strength scales the result. Rebuild River Carving after changing settings. Water elevations remain continuous at segment endpoints. Terrain excavation still respects Maximum Carve Meters.
+
+**HY 15** exposes Capture Hydrology State, Restore Hydrology State and Apply Hydrology Runtime Settings on the manager. Store the captured struct on your game save or use PWG Hydrology Save Game with Unreal Save Game to Slot. Save authored roads and other edits separately with Capture Modifier State. On load, configure the same world seed and persistent library assets, restore authored edits, then submit the hydrology state. A true return accepts the request. Wait for River Carving Pending to clear and inspect River Carving Error for the publication result. Restore may require explicit approval for review-only road contacts. Rejected contacts remain blocked.
+
+Get River Link ID on a ready grid returns the stable global ID of the outgoing river segment. Edit the complete Excluded River Links list, center and enable flag with Apply Hydrology Runtime Settings. Exclusions remove a segment's generated carve, water, masks, foliage suppression and crossing footprint. Other overlapping sources still contribute. The baseline grid continues to describe natural drainage. IDs outside the current window are retained, up to Max Excluded River Links. Clear River Carving removes the publication while retaining settings for the next rebuild. A disabled state switches off automatic publication. Capturing during regeneration returns the last committed result. Restore rejects incompatible schema, world seed, library identity, content revision or drainage input signature. Increment the hydrology library Save Revision when changing saved-world compatibility for referenced profiles. Use durable content assets for cross-session saves.

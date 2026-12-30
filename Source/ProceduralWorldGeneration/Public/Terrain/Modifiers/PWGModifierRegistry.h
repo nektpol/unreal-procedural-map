@@ -8,6 +8,7 @@
 #include "PWGModifierRegistry.generated.h"
 
 class UPWGFoliageDefinition;
+class UPWGWaterEnvironment;
 
 UENUM(BlueprintType)
 enum class EPWGSiteIssue : uint8
@@ -206,6 +207,16 @@ protected:
 
 private:
 	friend struct FPWGHeightEdits;
+	friend class APWGTerrainManager;
+	friend class FPWGProviderTest;
+	friend class FPWGFoliageMaskTest;
+	bool ReplaceProceduralCarves(FName Provider, TConstArrayView<FPWGModifierRequest> Requests,
+		double CutLimitCm, bool ApproveReviews, FString& Error,
+		const TMap<FGuid,const UPWGWaterEnvironment*>* RiverBanks = nullptr);
+	// A separate spatial index keeps environmental lake and coast footprints out of road contact policy.
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UPWGModifierRegistry> ShoreMasks;
+	void ReplaceShoreMasks(TArray<FPWGModifierRecord>&& Records);
 	friend struct FPWGFoliageMask;
 	struct FEntry
 	{
@@ -215,7 +226,7 @@ private:
 	};
 	const UPWGModifierLibrary* Library() const;
 	bool PrepareEntry(const FPWGModifierRequest& Request, FEntry& Entry, FString& Error) const;
-	void ApplyBatch(const TArray<FGuid>& RemoveIds, TMap<FGuid,FEntry>&& Additions);
+	void ApplyBatch(const TArray<FGuid>& RemoveIds, TMap<FGuid,FEntry>&& Additions, bool bReuseUnchanged = false);
 	FPWGModifierDecision Evaluate(const FPWGModifierRequest& Request, bool bUpdate, FEntry& Candidate) const;
 	bool Commit(const FPWGModifierRequest& Request, bool bUpdate, bool bApprove, FPWGModifierDecision& Decision);
 	bool CellsFor(const FBox2D& Box, FIntPoint& Lo, FIntPoint& Hi) const;

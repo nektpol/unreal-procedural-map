@@ -35,6 +35,7 @@ struct FPWGGrassBuild
 	float WaterLevel, FarFraction, MediumFraction, TintStrength;
 	bool bFilter;
 	TArray<FPWGFoliageMask> Masks;
+	float MinimumBankWetness = 0.f;
 	TOptional<FPWGBiomeSampler> Sampler;
 	TOptional<FPWGSnowProfile> Snow;
 	TArray<FPWGFoliageResponse, TInlineAllocator<8>> Responses;

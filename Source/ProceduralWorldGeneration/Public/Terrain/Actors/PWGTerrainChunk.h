@@ -67,6 +67,7 @@ public:
 	APWGTerrainChunk();
 	
 	void SetChunkParameters(const FChunkGenerationParameters& InParameters);
+	void SetNavigationRequired(bool bRequired);
 	void SetCollisionRequired(bool bRequired);
 	void ResetChunk();
 	
@@ -267,6 +268,7 @@ private:
 	void ScheduleNextTile();
 	uint64 PublicationReadyFrame = MAX_uint64;
 	void ClearExtraCollision();
+	bool bNavigationRequired = false;
 	void EnableCollisionTiles(ECollisionEnabled::Type Mode);
 	TObjectPtr<UProceduralMeshComponent>& PublishedTile(int32 Index)
 	{

@@ -138,6 +138,11 @@ TFunction<void(FNoiseMap&)> FPWGHeightEdits::Capture(const APWGTerrainManager* M
 		if (Bounds.Intersect(FBox2D(Min,Max))) Edits.Add(FEdit{Entry.Record,Bounds});
 	}
 	if (Edits.IsEmpty()) return {};
+	// Authored grades may cross a channel, but cannot fill the generated bed.
+	Edits.StableSort([](const FEdit& A,const FEdit& B)
+	{
+		return A.Record.ProviderId.IsNone() && !B.Record.ProviderId.IsNone();
+	});
 	return [Edits=MoveTemp(Edits),Curve=Params.HeightCurve,Multiplier=Params.GetScaledHeightMultiplier(),
 		Cell,FullSize,Center,Start](FNoiseMap& Map)
 	{
@@ -180,7 +185,21 @@ void FPWGHeightEdits::Apply(FNoiseMap& Map, const TArray<FEdit>& Edits, const FR
 			FPWGModifierSample S;
 			if (!UPWGModifierGeometry::SampleModifier(Edit.Record,Origin+FVector2D(X,-Y)*Cell,S) || S.Influence <= 0) continue;
 			float& Local = Heights[Map.GetPaddedIndex(X,Y)];
+			Map.bDetailedCollision |= P.bFullResolutionCollision;
+			Map.MaxVisualLOD = FMath::Min(Map.MaxVisualLOD,P.MaxVisualLOD);
 			const double Z = Center.Z+Local;
+			if (!Edit.Record.ProviderId.IsNone())
+			{
+				// Every overlapping reach uses the same unedited reference. Take
+				// the deepest permitted cut once, independent of ID and branch order.
+				const double Natural=Center.Z+FPWGTerrainHeightEvaluator::EvaluateSampleHeight(Map,X,Y,Multiplier,Curve);
+				const double Bed=UPWGModifierGeometry::ProfileTarget(Edit.Record,S,Natural);
+				const double Cut=FMath::Clamp(Natural-Bed,0.,Edit.Record.ProviderCutLimit)*S.Influence;
+				const double Result=Natural-Cut-Center.Z;
+				if (Cut>0 && FMath::IsFinite(Result) && FMath::Abs(Result)<=MAX_flt)
+					Local=FMath::Min(Local,float(Result));
+				continue;
+			}
 			double Target = Z;
 			using E = EPWGHeightOperation;
 			switch (P.Operation)
@@ -204,8 +223,6 @@ void FPWGHeightEdits::Apply(FNoiseMap& Map, const TArray<FEdit>& Edits, const FR
 			}
 			const double NewHeight = FMath::Lerp(Z,Target,double(S.Influence))-Center.Z;
 			if (FMath::IsFinite(NewHeight) && FMath::Abs(NewHeight) <= MAX_flt) Local = float(NewHeight);
-			Map.bDetailedCollision |= P.bFullResolutionCollision;
-			Map.MaxVisualLOD = FMath::Min(Map.MaxVisualLOD,P.MaxVisualLOD);
 		}
 	}
 	Map.ModifiedHeights = MoveTemp(Heights);

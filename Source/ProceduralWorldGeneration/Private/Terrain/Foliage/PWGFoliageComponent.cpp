@@ -13,6 +13,8 @@
 
 UPWGFoliageComponent::UPWGFoliageComponent()
 {
+	// Cosmetic instances have no persistent index. Descending bulk removals can swap from the tail.
+	SetRemoveSwap();
 	SetVisibility(false);
 	SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SetGenerateOverlapEvents(false);
@@ -66,6 +68,7 @@ FPWGGrassBuild::FPWGGrassBuild(const FChunkGenerationParameters& Params, FIntPoi
 	  MediumFraction(D.MediumFraction), TintStrength(Manager ? FMath::Clamp(Manager->BiomeTintStrength * D.GroundTintInfluence, 0.f, 1.f) : 0.f),
 	  bFilter(!D.BiomeResponses.IsEmpty())
 {
+	MinimumBankWetness = D.MinimumBankWetness;
 	const float FloorHeight = FMath::Max(D.MinimumHeight, WaterLevel + D.ShoreClearance);
 	const uint32 Seed = uint32(Params.NoiseGenerationParameters.Seed) + uint32(D.SeedOffset) + SeedSalt;
 	Settings = {Coord.X, Coord.Y, Seed, Params.GetChunkWorldSize(), D.Spacing, D.Density,
@@ -107,8 +110,13 @@ void FPWGGrassBuild::Generate(const FPWGGrassSurface& Surface)
 	auto Emit = [&](uint32 Key, PWGGrass::Point P, double Yaw, double Scale, double Rank)
 	{
 		const FVector2D WorldXY = Origin + FVector2D(P.X,P.Y);
+		float Wetness = 0.f;
 		for (const auto& Mask : Masks)
+		{
 			if (Mask.Contains(WorldXY)) return;
+			if (Wetness < MinimumBankWetness) Wetness = FMath::Max(Wetness, Mask.BankWetness(WorldXY));
+		}
+		if (Wetness < MinimumBankWetness) return;
 		const int32 Band = PWGGrass::Band(Rank, FarFraction, MediumFraction);
 		if (Sampler.IsSet())
 		{

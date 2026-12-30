@@ -4,6 +4,10 @@
 
 #include "CoreMinimal.h"
 #include "Biomes/PWGBiomeSettings.h"
+#include "Hydrology/PWGHydrologyGrid.h"
+#include "Hydrology/PWGWaterQuery.h"
+#include "Hydrology/PWGTravelCorridor.h"
+#include "Hydrology/PWGHydrologySaveGame.h"
 #include "Terrain/Surface/PWGSurfaceBlend.h"
 #include "Biomes/PWGEnvironmentData.h"
 #include "GameFramework/Actor.h"
@@ -25,6 +29,7 @@ class APWGTerrainChunk;
 class UPWGSurfaceDefinition;
 class UPWGSurfaceLibrary;
 class UPWGEnvironmentLayers;
+class UPWGHydrologyLibrary;
 class UPWGModifierLibrary;
 class UPWGModifierRegistry;
 class UPWGTerrainDebugComponent;
@@ -44,6 +49,108 @@ class PROCEDURALWORLDGENERATION_API APWGTerrainManager : public AActor
 public:
 
 	APWGTerrainManager();
+
+	/** On Generate Terrain Chunks, request the fixed carving window. No water mesh changes. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hydrology")
+	bool bEnableHydrology = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hydrology")
+	TObjectPtr<UPWGHydrologyLibrary> HydrologyLibrary;
+
+	/** Fixed center in hydrology regions, independent of streamed terrain and camera. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Hydrology|Carving")
+	FIntPoint CarvingCenterRegion = FIntPoint::ZeroValue;
+
+	/** Queue a fresh solve. A failed replacement leaves existing channels intact. */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category="Hydrology|Carving")
+	void RebuildRiverCarving();
+
+	UFUNCTION(BlueprintCallable, CallInEditor, Category="Hydrology|Carving")
+	void ClearRiverCarving();
+
+	/** Approves review contacts for this request only. Reject rules always win. */
+	UFUNCTION(BlueprintCallable, Category="Hydrology|Carving")
+	void RequestRiverCarving(bool bApproveReviews = false);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, DuplicateTransient, Category="Hydrology|Carving")
+	bool bRiverCarvingPending = false;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, DuplicateTransient, Category="Hydrology|Carving")
+	FString RiverCarvingError;
+
+	UFUNCTION(BlueprintPure, Category="Hydrology|Carving")
+	int32 GetRiverCarvingCount() const;
+
+	/** False outside the published window or when terrain elevation is unavailable. A dry location is a successful sample. */
+	UFUNCTION(BlueprintPure, Category="PWG|Hydrology|Queries")
+	bool QueryLocalWater(FVector2D WorldXY, FPWGWaterSample& Sample) const;
+
+	/** Ordered world-space road design elevations. Distances are horizontal cm. False returns no partial analysis. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Hydrology|Queries")
+	bool AnalyzeRoadWaterCrossings(const TArray<FVector>& RoadCenterlineCm, TArray<FPWGRoadWaterCrossing>& Crossings, FString& Error) const;
+
+	/** Capture the last committed publication, including while its replacement is pending. */
+	UFUNCTION(BlueprintPure, Category="PWG|Hydrology|Persistence")
+	FPWGHydrologyState CaptureHydrologyState() const;
+
+	/** Queue regeneration or apply a disabled/cleared state immediately. Monitor River Carving Pending and River Carving Error. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Hydrology|Persistence")
+	bool RestoreHydrologyState(const FPWGHydrologyState& State, bool bApproveReviews = false);
+
+	/** Replace runtime intent atomically. Use Get River Link ID on a grid to author exclusions. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Hydrology")
+	bool ApplyHydrologyRuntimeSettings(const FPWGHydrologyRuntimeSettings& Settings, bool bApproveReviews = false);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Travel")
+	FPWGTravelSettings TravelSettings;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Travel")
+	TObjectPtr<UPWGTravelBudgetProfile> TravelBudgetProfile;
+	UFUNCTION(BlueprintPure, Category="PWG|Travel")
+	FPWGTravelStats GetTravelStats() const;
+	/** Invalidate travel data after changing custom generation inputs. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel")
+	void InvalidateTravelData();
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel")
+	void ClearTravelIndexCache();
+	void InvalidateTravelAreas(TConstArrayView<FBox2D> Bounds);
+	void StopTravelRequests();
+
+	/** Atomically register or replace surfaces and connections by ID. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel|Authored")
+	bool ApplyAuthoredTravelNetwork(const FPWGTravelNetwork& Network,FString& Error);
+	/** Removing a surface also removes every connection that references it. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel|Authored")
+	bool RemoveAuthoredTravelSurface(FName SurfaceId);
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel|Authored")
+	bool RemoveAuthoredTravelConnection(FName ConnectionId);
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel|Authored")
+	FPWGTravelNetwork CaptureAuthoredTravelNetwork() const;
+	/** Query only authored geometry without requiring a hydrology library or any streamed terrain. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel|Authored")
+	bool QueryAuthoredTravel(const TArray<FVector2D>& RouteCm,double WidthCm,FPWGAuthoredTravelResult& Result,FString& Error) const;
+
+	/** Hold the returned handle until Ready, Failed or Cancelled. Width is the full strip width in cm. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Travel")
+	UPWGTravelCorridor* RequestTravelCorridor(const TArray<FVector2D>& RouteCm, double WidthCm, FString& Error);
+
+	/** Explicit read-only requests also work with automatic generation disabled. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Hydrology")
+	UPWGHydrologyGrid* RequestHydrologyGrid(FIntPoint Region, FString& Error);
+
+	/** Solve the center and Prefetch Rings together. Keep the center fixed for a shared planning area. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Hydrology")
+	UPWGHydrologyGrid* RequestConnectedHydrologyGrid(FIntPoint CenterRegion, FString& Error);
+
+	/** Drop retained jobs without invalidating existing grid handles. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Hydrology")
+	void ClearHydrologyCache();
+
+	UFUNCTION(BlueprintPure, Category="PWG|Hydrology")
+	bool LocateHydrologyRegion(FVector2D WorldCm, FIntPoint& Region) const;
+
+	/** Direct baseline sample, independent of loaded chunks, roads and channel edits. */
+	UFUNCTION(BlueprintPure, Category="PWG|Hydrology")
+	bool SampleNaturalHydrology(FVector2D WorldCm, FPWGHydrologySample& Sample) const;
 
 	/** Schedule runtime collision work through the manager. Disable for immediate CO 02 callbacks. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Terrain|Generation|Collision Scheduling")
@@ -254,12 +361,39 @@ private:
 	friend struct FPWGHeightEdits;
 	friend class APWGTerrainChunk;
 	TSet<FIntPoint> PendingHeightChunks;
+	TArray<TWeakPtr<FPWGRegionJob, ESPMode::ThreadSafe>> HydrologyJobs;
+	TArray<TSharedPtr<FPWGRegionJob, ESPMode::ThreadSafe>> HydrologyCache;
+	TSharedPtr<struct FPWGAuthoredRegistry> AuthoredRegistry;
+	bool ReadAuthoredTravel(const TArray<FVector2D>& Path,double Width,int32 Candidates,bool Reverse,FPWGAuthoredTravelResult& Result,FString& Error) const;
+	friend struct FPWGTravelScheduler;
+	friend class UPWGTravelCorridor;
+	TSharedPtr<struct FPWGTravelScheduler> TravelScheduler;
+	TArray<uint8> CurrentTravelInputs() const;
+	TArray<uint8> HydrologyWindowKey(FIntPoint Center) const;
+	UPWGHydrologyGrid* RequestHydrologyWindow(FIntPoint Center, int32 Rings, FString& Error, bool* Retry = nullptr);
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<class UProceduralMeshComponent> RiverWaterMesh;
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<class UMaterialInterface> OceanSurfaceMaterial;
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UPWGHydrologyGrid> CarvingGrid;
+	TSharedPtr<struct FPWGWaterQueryIndex> WaterQueryIndex;
+	void CancelRiverRequest();
+	TOptional<FPWGHydrologyState> CommittedHydrology;
+	FPWGHydrologyState MakeHydrologyState() const;
+	bool SubmitHydrologyState(FPWGHydrologyState State, bool bCheckSignature, bool bApproveReviews);
+	void RefreshOceanAppearance();
+	bool PublishRiverCarving(bool ApproveReviews,const FPWGHydrologyState& State);
+	bool IsCurrentCarvingGrid(const UPWGHydrologyGrid& Grid,FIntPoint Center) const;
 	TMap<TWeakObjectPtr<APWGTerrainChunk>, uint64> CollisionWork;
 	uint64 CollisionBudgetFrame = MAX_uint64;
 	double CollisionSpentMs = 0;
 	void PublishHeightGroups();
 	bool EvaluateSurfaceInternal(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData, bool bModified, FGuid IgnoreId = FGuid()) const;
 	friend class FPWGEnvironmentQueryTest;
+	friend class FPWGGridTest;
 	friend class FPWGHeightRefreshTest;
 	friend class FPWGFoliageMaskTest;
 	friend struct FPWGFoliageMask;

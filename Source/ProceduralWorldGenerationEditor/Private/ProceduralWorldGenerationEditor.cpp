@@ -4,6 +4,8 @@
 
 #include "Widgets/SPWGMonitor.h"
 #include "Widgets/SPWGBiomeAtlas.h"
+#include "Widgets/SPWGHydrologyAtlas.h"
+#include "HAL/IConsoleManager.h"
 #include "PWGBiomeTravel.h"
 
 #include "Framework/Docking/TabManager.h"
@@ -16,12 +18,26 @@
 
 const FName FProceduralWorldGenerationEditorModule::MonitorTabName(TEXT("PWGMonitor"));
 static const FName BiomeTabName(TEXT("PWGBiomeAtlas"));
+static const FName HydrologyTabName(TEXT("PWGHydrologyAtlas"));
+
+static void OpenHydrologyAtlas()
+{
+	FGlobalTabmanager::Get()->TryInvokeTab(HydrologyTabName);
+}
+
+static FAutoConsoleCommand HydrologyAtlasCommand(TEXT("pwg.HydrologyAtlas"),
+	TEXT("Open the regional hydrology inspector."),FConsoleCommandDelegate::CreateStatic(&OpenHydrologyAtlas));
 
 void FProceduralWorldGenerationEditorModule::StartupModule()
 {
 	MonitorSession = MakeShared<FPWGMonitorSession>();
 
 	MonitorSession->Initialize();
+
+	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(HydrologyTabName, FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&)
+	{
+		return SNew(SDockTab).TabRole(ETabRole::NomadTab)[SNew(SPWGHydrologyAtlas)];
+	})).SetDisplayName(LOCTEXT("HydrologyTitle", "PWG Hydrology Atlas")).SetMenuType(ETabSpawnerMenuType::Hidden);
 
 	FGlobalTabmanager::Get()->RegisterNomadTabSpawner(BiomeTabName, FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&)
 	{
@@ -42,6 +58,8 @@ void FProceduralWorldGenerationEditorModule::StartupModule()
 void FProceduralWorldGenerationEditorModule::ShutdownModule()
 {
 	PWGBiomeTravel::Shutdown();
+	if (auto Tab=FGlobalTabmanager::Get()->FindExistingLiveTab(HydrologyTabName)) Tab->RequestCloseTab();
+	FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(HydrologyTabName);
 	UToolMenus::UnRegisterStartupCallback(this);
 	UToolMenus::UnregisterOwner(this);
 
@@ -76,6 +94,10 @@ void FProceduralWorldGenerationEditorModule::RegisterMenus()
 	}
 
 	FToolMenuSection& Section = Menu->FindOrAddSection(TEXT("ProceduralWorldGeneration"));
+
+	Section.AddMenuEntry(TEXT("OpenPWGHydrology"), LOCTEXT("HydrologyAtlas", "PWG Hydrology Atlas"),
+		LOCTEXT("HydrologyHint", "Inspect connected drainage, basins and rivers on the selected manager."),
+		FSlateIcon(), FUIAction(FExecuteAction::CreateStatic(&OpenHydrologyAtlas)));
 
 	Section.AddMenuEntry(TEXT("OpenPWGBiomes"), LOCTEXT("BiomeAtlas", "PWG Biome Atlas"),
 		LOCTEXT("BiomeAtlasTip", "Preview climate and biome distribution for the selected terrain manager."),

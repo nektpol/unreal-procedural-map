@@ -181,6 +181,7 @@ TArray<FPWGSurfaceContribution> APWGTerrainChunk::SampleSurfaceBlend(FVector2D W
 
 void APWGTerrainChunk::ResetChunk()
 {
+	SetNavigationRequired(false);
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
 
 	const int32 PreviousLOD = CurrentLOD;
@@ -1328,6 +1329,7 @@ ETerrainRequestOutcome APWGTerrainChunk::OnCollisionDataReceived(const FTerrainM
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkCollisionStateUpdate, ChunkCoordinate, GenerationParameters.CollisionLOD, 0);
 
 		CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		CollisionMesh->SetCanEverAffectNavigation(bNavigationRequired);
 	}
 
 	{
