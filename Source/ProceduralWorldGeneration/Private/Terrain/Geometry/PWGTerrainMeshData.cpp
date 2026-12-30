@@ -19,12 +19,15 @@ FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSi
 void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier, 
 	const FRichCurve& InHeightCurve, const int32 InLevelOfDetail)
 {
+	SurfaceGrid = {};
 	Vertices.Reset();
 	Triangles.Reset();
 	UVs.Reset();
 	Normals.Reset();
 	Tangents.Reset();
 	VertexColors.Reset();
+	BiomeUVs.Reset();
+	BiomeUVs2.Reset();
 
 	const int32 Width = NoiseMap.GetWidth();
 	const int32 Height = NoiseMap.GetHeight();
@@ -192,19 +195,28 @@ void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float C
 void FTerrainMeshData::ApplyBiomeShading(const FPWGBiomeShading& Shading)
 {
 	VertexColors.Reset();
+	BiomeUVs.Reset();
+	BiomeUVs2.Reset();
 	if (Shading.Strength <= 0.f) return;
 	VertexColors.Reserve(Vertices.Num());
+	BiomeUVs.Reserve(Vertices.Num());
+	BiomeUVs2.Reserve(Vertices.Num());
 	for (const FVector& Vertex : Vertices)
 	{
-		VertexColors.Add(Shading.VertexColor(Vertex));
+		float Desert = 0.f, Snow = 0.f, Tundra = 0.f;
+		VertexColors.Add(Shading.VertexColor(Vertex, &Desert, &Snow, &Tundra));
+		BiomeUVs.Emplace(Desert, Snow);
+		BiomeUVs2.Emplace(Tundra, 0.f);
 	}
 }
 
 uint64 FTerrainMeshData::GetAllocatedBytes() const
 {
-	return static_cast<uint64>(Vertices.GetAllocatedSize())
+	return SurfaceGrid.GetAllocatedBytes() + static_cast<uint64>(Vertices.GetAllocatedSize())
 		+ static_cast<uint64>(Triangles.GetAllocatedSize())
 		+ static_cast<uint64>(UVs.GetAllocatedSize())
+		+ static_cast<uint64>(BiomeUVs.GetAllocatedSize())
+		+ static_cast<uint64>(BiomeUVs2.GetAllocatedSize())
 		+ static_cast<uint64>(Normals.GetAllocatedSize())
 		+ static_cast<uint64>(Tangents.GetAllocatedSize())
 		+ static_cast<uint64>(VertexColors.GetAllocatedSize());

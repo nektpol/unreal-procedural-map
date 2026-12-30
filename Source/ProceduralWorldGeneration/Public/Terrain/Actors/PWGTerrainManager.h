@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Biomes/PWGBiomeSettings.h"
+#include "Terrain/Surface/PWGSurfaceBlend.h"
 #include "Biomes/PWGEnvironmentData.h"
 #include "GameFramework/Actor.h"
 #include "Generation/PWGChunkGenerationParameters.h"
@@ -21,6 +22,9 @@
 #include "PWGTerrainManager.generated.h"
 
 class APWGTerrainChunk;
+class UPWGSurfaceDefinition;
+class UPWGSurfaceLibrary;
+class UPWGEnvironmentLayers;
 class UPWGTerrainDebugComponent;
 struct FTerrainDebugSnapshot;
 struct FPWGBiomePreview;
@@ -46,6 +50,40 @@ public:
 	/** Leave empty for the eight built-in regional biomes. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes")
 	TObjectPtr<UPWGBiomePalette> BiomePalette;
+
+	/** Built surfaces for visual chunks and surface queries. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes")
+	TObjectPtr<UPWGSurfaceLibrary> SurfaceLibrary;
+
+	/** Universal surface material instance. Leave empty to use the original terrain material. Regenerate after edits. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes")
+	TObjectPtr<UMaterialInterface> SurfaceMaterial;
+
+	/** Shared layer controls. Regenerate after editing to refresh surfaces and foliage. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Environment")
+	TObjectPtr<UPWGEnvironmentLayers> EnvironmentLayers;
+
+	/** Optional linear red wetness field. UV (0,0) is WetnessOrigin, and UVs increase along world X and Y. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Environment|Hydrology")
+	TObjectPtr<UTexture> WetnessMask;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Environment|Hydrology", meta=(Units="cm"))
+	FVector2D WetnessOrigin = FVector2D::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Environment|Hydrology", meta=(Units="cm"))
+	FVector2D WetnessExtent = FVector2D(100000.,100000.);
+
+	/** Bind a linear texture or render target for loaded and future chunks. Null clears it. Coordinates are cm. */
+	UFUNCTION(BlueprintCallable, Category="PWG|Environment")
+	bool SetWetnessField(UTexture* Mask, FVector2D OriginCm, FVector2D SizeCm);
+
+	/** Rebuild terrain after changing the surface grid, palette or library. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes")
+	FPWGSurfaceBlendSettings SurfaceBlend;
+
+	/** Resolve an active biome by name. Returns null for unknown biomes or no library. */
+	UFUNCTION(BlueprintPure, Category="PWG|Surfaces")
+	UPWGSurfaceDefinition* ResolveBiomeSurface(FName BiomeId) const;
 
 	/** Influence of biome tints on the ground layer. Regenerate terrain after editing. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes", meta=(ClampMin="0", ClampMax="1"))

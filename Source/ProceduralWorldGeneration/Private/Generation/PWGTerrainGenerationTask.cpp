@@ -176,7 +176,11 @@ void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap
 				}
 				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshGeneration);
 				FTerrainMeshData Visual(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
-				if (Shading) Visual.ApplyBiomeShading(*Shading);
+				if (Shading)
+				{
+					Visual.ApplyBiomeShading(*Shading);
+					Visual.SurfaceGrid.Build(*Shading, InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve);
+				}
 				return Visual;
 			}();
 

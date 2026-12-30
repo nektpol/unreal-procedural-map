@@ -61,12 +61,28 @@ struct PROCEDURALWORLDGENERATION_API FPWGBiomeRule
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biome")
 	FName Id;
 
+	/** Optional library key. None uses the biome Id. Several biomes can share a surface. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biome")
+	FName SurfaceId;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biome")
 	FColor DebugColor = FColor::Green;
 
-	/** Linear multiplier for the ground layer. White preserves the original surface. RGB range 0 to 2. */
+	/** Foliage and legacy vertex tint. Edit the surface definition for universal terrain colour. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biome", meta=(HideAlphaChannel))
 	FLinearColor GroundTint = FLinearColor::White;
+
+	/** Legacy terrain and foliage only. Universal terrain uses Surface Id. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Legacy", AdvancedDisplay)
+	bool bDesertSurface = false;
+
+	/** Legacy snow mask. Universal terrain uses Environment Layers and surface retention. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Legacy", AdvancedDisplay)
+	bool bSnowSurface = false;
+
+	/** Legacy terrain and foliage only. Universal terrain uses Surface Id. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Legacy", AdvancedDisplay)
+	bool bTundraSurface = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biome", meta=(ClampMin="0", ClampMax="1"))
 	float Temperature = 0.5f;

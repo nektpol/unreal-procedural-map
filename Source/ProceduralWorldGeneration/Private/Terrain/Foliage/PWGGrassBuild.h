@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Biomes/PWGBiomeSampler.h"
+#include "Terrain/Surface/PWGEnvironmentLayers.h"
 #include "Terrain/Foliage/PWGFoliageDefinition.h"
 #include "PWGGrassPlacement.h"
 
@@ -33,6 +34,7 @@ struct FPWGGrassBuild
 	float WaterLevel, FarFraction, MediumFraction, TintStrength;
 	bool bFilter;
 	TOptional<FPWGBiomeSampler> Sampler;
+	TOptional<FPWGSnowProfile> Snow;
 	TArray<FPWGFoliageResponse, TInlineAllocator<8>> Responses;
 	int32 EndDistances[3];
 	TArray<FTransform> Batches[3];

@@ -4,6 +4,9 @@
 
 #include "Misc/AutomationTest.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2DArray.h"
+#include "Materials/Material.h"
+#include "Terrain/Surface/PWGSurfaceLibrary.h"
 #include "Engine/World.h"
 #include "ProceduralMeshComponent.h"
 #include "Terrain/Actors/PWGTerrainChunk.h"
@@ -162,6 +165,27 @@ bool FPWGBiomeFoliageTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Stable sliced transform"), Far->GetInstanceTransform(I, Expected)
 			&& Sliced->GetInstanceTransform(I, Actual) && Expected.Equals(Actual));
 	}
+	const float PreviousWeight = Rules[1].Weight;
+	Rules[1].Weight = 3.f * Rules[0].Weight;
+	Rules[1].bTundraSurface = true;
+	TestEqual(TEXT("Tundra core excludes neighbouring meadow layers"), Build(), 0);
+	Rules[1].bTundraSurface = false;
+	Rules[1].Weight = PreviousWeight;
+	Rules[1].bSnowSurface = true;
+	TestEqual(TEXT("Snow excludes meadow growth"), Build(), 0);
+	Manager->SurfaceLibrary = NewObject<UPWGSurfaceLibrary>(Manager);
+	Manager->SurfaceLibrary->BaseColorArray = NewObject<UTexture2DArray>();
+	Manager->SurfaceLibrary->NormalArray = NewObject<UTexture2DArray>();
+	Manager->SurfaceLibrary->PackedARHArray = NewObject<UTexture2DArray>();
+	Manager->SurfaceMaterial = UMaterial::GetDefaultMaterial(MD_Surface);
+	Rules[1].bTundraSurface = true;
+	Rules[1].bDesertSurface = true;
+	TestEqual(TEXT("Universal foliage ignores legacy terrain masks"), Build(), Mixed);
+	Rules[1].bDesertSurface = false;
+	Rules[1].bTundraSurface = false;
+	Manager->SurfaceMaterial = nullptr;
+	Manager->SurfaceLibrary = nullptr;
+	Rules[1].bSnowSurface = false;
 	TestEqual(TEXT("Repeat count"), Build(), Mixed);
 	TestTrue(TEXT("Repeat transform"), Far->GetInstanceTransform(0, B) && A.Equals(B));
 	D->BiomeResponses.FindOrAdd(TEXT("Dry")).Coverage = 0.f;

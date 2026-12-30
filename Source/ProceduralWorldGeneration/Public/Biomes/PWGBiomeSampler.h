@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Biomes/PWGBiomeSettings.h"
+#include "Terrain/Surface/PWGSurfaceBlend.h"
 #include "NoiseMap/PWGTerrainNoiseSampler.h"
 #include "Curves/RichCurve.h"
 
@@ -11,6 +12,11 @@ struct FPWGBiomeSample
 	float Precipitation = 0;
 	float Moisture = 0;
 	float AltitudeMetres = 0;
+	float DesertWeight = 0;
+	float DesertCoverage = 0;
+	float SnowCoverage = 0;
+	float TundraWeight = 0;
+	float TundraCoverage = 0;
 	int32 Dominant = INDEX_NONE;
 	int32 Secondary = INDEX_NONE;
 	/** Normalized weights indexed by the sampler's rules. */
@@ -41,8 +47,10 @@ struct PROCEDURALWORLDGENERATION_API FPWGBiomeShading
 	FVector2D OriginCm;
 	float WaterLevel;
 	float Strength;
+	FPWGSurfacePlan Surfaces = {};
 
-	FColor VertexColor(const FVector& LocalVertex) const;
+	FColor VertexColor(const FVector& LocalVertex, float* OutDesertCoverage = nullptr, float* OutSnowCoverage = nullptr,
+		float* OutTundraCoverage = nullptr) const;
 };
 
 /** Terrain and climate inputs copied on the game thread for the debug atlas. */

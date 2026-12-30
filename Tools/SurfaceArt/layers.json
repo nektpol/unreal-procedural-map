@@ -1,0 +1,10 @@
+{
+  "TemperateGrassland": [["Meadow","blade","75a548","a6bf59",1450,17,0.81],["Clover","clover","688f40","a7bd57",480,12,0.76]],
+  "TemperateWoodland": [["Moss","moss","456c3d","82a052",950,15,0.84],["LeafLitter","leaf","60553a","a78a4c",630,24,0.87]],
+  "DryGrassland": [["Straw","blade","b08b49","dcc273",1350,28,0.89],["Ochre","chip","ab7341","dfa862",590,11,0.86]],
+  "Desert": [["Dune","ripple","dca258","f5cb83",180,6,0.83],["Sandstone","slab","bc7347","eda45d",350,28,0.89]],
+  "Tropical": [["Fern","fern","307953","74ac56",320,32,0.7],["Broadleaf","leaf","35644b","64a055",530,27,0.64]],
+  "Taiga": [["ForestFloor","needle","416755","809256",2200,23,0.82],["PineDuff","needle","68533d","b08047",2500,26,0.88]],
+  "Tundra": [["Lichen","moss","768377","abb497",750,18,0.87],["Heath","heath","7e574c","c08059",980,13,0.83]],
+  "Alpine": [["Scree","slab","686678","a49da0",890,33,0.88],["Shale","chip","59586b","8a8893",1900,17,0.82]]
+}

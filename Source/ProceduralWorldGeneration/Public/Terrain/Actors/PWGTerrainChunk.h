@@ -15,6 +15,7 @@
 #include "PWGTerrainChunk.generated.h"
 
 
+class APWGTerrainManager;
 class UProceduralMeshComponent;
 class UPWGTerrainPalette;
 class UPWGFoliageComponent;
@@ -54,6 +55,7 @@ class PROCEDURALWORLDGENERATION_API APWGTerrainChunk : public AActor
 {
 	GENERATED_BODY()
 	friend class FPWGGrassLayersTest;
+	friend class APWGTerrainManager;
 	friend class FPWGEnvironmentQueryTest;
 	
 public:	
@@ -78,6 +80,12 @@ public:
 	void PumpGrass(FPWGGrassBudget& Budget);
 
 	void SetLOD(int32 NewLOD);
+
+	/** Sample a loaded visual chunk in world centimetres. Empty outside the chunk or without built data. */
+	UFUNCTION(BlueprintPure, Category="PWG|Surfaces")
+	TArray<FPWGSurfaceContribution> SampleSurfaceBlend(FVector2D WorldXY) const;
+
+	const FPWGSurfaceGrid& GetSurfaceGrid() const { return SurfaceGrid; }
 
 	int32 GetCurrentLOD() const { return CurrentLOD; }
 	int32 GetDesiredLOD() const { return DesiredLOD; }
@@ -144,6 +152,7 @@ private:
 		meta = (AllowPrivateAccess = "true",
 			ToolTip = "Reserved storage for cached terrain mesh data. The current generator submits its results directly to the mesh component."))
 	FTerrainMeshData TerrainMeshData;
+	FPWGSurfaceGrid SurfaceGrid;
 	
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Terrain",
 		meta = (AllowPrivateAccess = "true", ToolTip = "Grid coordinate assigned to this chunk by the terrain manager."))
@@ -224,6 +233,14 @@ private:
 	void SetRetainedTextureResource(UTexture2D* Texture);
 	void InvalidateGeneratedTextures(int32 LOD);
 	void InitializeMaterials();
+	bool ApplySurfaceMaterial();
+	void BindWetnessField(const APWGTerrainManager& Manager);
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UTexture2D> SurfaceDataTexture;
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UMaterialInstanceDynamic> SurfaceInstance;
 	
 	void RequestNoiseMap();
 	ETerrainRequestOutcome OnNoiseMapReceived(FNoiseMap InNoiseMap);

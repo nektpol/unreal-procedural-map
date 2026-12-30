@@ -8,6 +8,11 @@ public class ProceduralWorldGeneration : ModuleRules
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
 		
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new[] { "ImageCore", "AssetRegistry" });
+		}
+
 		PublicDependencyModuleNames.AddRange(
 			new string[]
 			{

@@ -7,6 +7,8 @@
 #include "PWGGrassBuild.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Biomes/PWGBiomeSampler.h"
+#include "Terrain/Surface/PWGSurfaceLibrary.h"
+#include "Engine/Texture2DArray.h"
 #include "Terrain/Actors/PWGTerrainManager.h"
 
 UPWGFoliageComponent::UPWGFoliageComponent()
@@ -71,7 +73,21 @@ FPWGGrassBuild::FPWGGrassBuild(const FChunkGenerationParameters& Params, FIntPoi
 	if (Manager && (TintStrength > 0.f || bFilter))
 	{
 		Sampler.Emplace(Manager->MakeBiomeSampler());
-		for (const auto& Rule : Sampler->GetRules()) Responses.Add(D.BiomeResponses.FindRef(Rule.Id));
+		const auto* Lib = Manager->SurfaceLibrary.Get();
+		if (Manager->SurfaceMaterial && Lib && Lib->BaseColorArray && Lib->NormalArray && Lib->PackedARHArray && Manager->SurfaceBlend.CellsPerChunk > 0)
+		{
+			const auto* Layers = Manager->EnvironmentLayers ? Manager->EnvironmentLayers.Get() : GetDefault<UPWGEnvironmentLayers>();
+			Snow.Emplace(*Layers);
+		}
+		for (const auto& Rule : Sampler->GetRules())
+		{
+			Responses.Add(D.BiomeResponses.FindRef(Rule.Id));
+			if (Snow)
+			{
+				const auto* Def = Lib->ResolveSurface(Rule.SurfaceId.IsNone() ? Rule.Id : Rule.SurfaceId);
+				Snow->Retention.Add(Def ? Def->SnowRetention : 0.f);
+			}
+		}
 	}
 	EndDistances[0] = FMath::Max(0, D.CullDistance);
 	EndDistances[1] = FMath::Clamp(D.MediumDistance, 1, EndDistances[0] > 0 ? EndDistances[0] : MAX_int32);
@@ -97,12 +113,32 @@ void FPWGGrassBuild::Generate(const FPWGGrassSurface& Surface)
 			FLinearColor Delta = FLinearColor::Transparent;
 			for (int32 I = 0; I < Sample.Weights.Num(); ++I)
 			{
-				const float W = Sample.Weights[I];
+				const auto& Rule = Sampler->GetRules()[I];
+				float W = Sample.Weights[I];
+				// Universal surfaces use the palette weights directly. Only legacy terrain
+				// amplifies particular regions with its vertex masks.
+				if (!Snow && Sample.TundraCoverage > 0.f)
+				{
+					W = FMath::Lerp(W, Rule.bTundraSurface ? W / Sample.TundraWeight : 0.f, Sample.TundraCoverage);
+				}
+				if (!Snow && Sample.DesertCoverage > 0.f)
+				{
+					// Use the same mask as the terrain. At full coverage only desert rules contribute.
+					W = FMath::Lerp(W, Rule.bDesertSurface ? Sample.Weights[I] / Sample.DesertWeight : 0.f, Sample.DesertCoverage);
+				}
 				Coverage += W * Responses[I].Coverage;
 				Size += W * (Responses[I].Scale - 1.f);
-				if (TintStrength > 0.f) Delta += (Sampler->GetRules()[I].GroundTint.GetClamped(0.f, 2.f) - FLinearColor::White) * W;
+				if (TintStrength > 0.f) Delta += (Rule.GroundTint.GetClamped(0.f, 2.f) - FLinearColor::White) * W;
 			}
 			// A separate stable draw avoids biasing scale, patch shape or visibility bands.
+			float Cover = Sample.SnowCoverage;
+			if (Snow)
+			{
+				float Retention = 0.f;
+				for (int32 I=0; I<Sample.Weights.Num(); ++I) Retention += Sample.Weights[I] * Snow->Retention[I];
+				Cover = Snow->Potential((float(P.Z)-WaterLevel)*.01f, Sample.Temperature, Retention);
+			}
+			Coverage *= 1.f - Cover;
 			const uint32 Salt = PWGGrass::Mix(uint32(Coord.X)) ^ PWGGrass::Mix(uint32(Coord.Y) + 0x9e3779b9u);
 			if (Coverage < 1.f - UE_SMALL_NUMBER && PWGGrass::Unit(Key, Salt, Settings.Seed + 7) >= Coverage) return;
 			Scale *= FMath::Clamp(Size, .1f, 2.f);

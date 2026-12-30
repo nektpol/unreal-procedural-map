@@ -1,5 +1,6 @@
 // Developed by Neko Creative Technologies
 #include "Widgets/SPWGBiomeAtlas.h"
+#include "PWGBiomeTravel.h"
 #include "Async/Async.h"
 #include "Biomes/PWGBiomeSampler.h"
 #include "Terrain/Actors/PWGTerrainManager.h"
@@ -8,6 +9,7 @@
 #include "EngineUtils.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SWrapBox.h"
@@ -46,6 +48,18 @@ void SPWGBiomeAtlas::Construct(const FArguments& Args)
 	};
 	Button(TEXT("Zoom +"), FOnClicked::CreateLambda([Zoom]() { return Zoom(.5); }));
 	Button(TEXT("Zoom -"), FOnClicked::CreateLambda([Zoom]() { return Zoom(2.); }));
+	Tools->AddSlot().Padding(5,2)
+	[
+		SNew(SCheckBox)
+		.ToolTipText(FText::FromString(TEXT("Require at least 70% biome weight and 3 m above water. Clear for nearest dominant land.")))
+		.OnCheckStateChanged_Lambda([this](ECheckBoxState State){ bCore = State == ECheckBoxState::Checked; })
+		[SNew(STextBlock).Text(FText::FromString(TEXT("70%+ only")))]
+	];
+	Button(TEXT("Back"), FOnClicked::CreateLambda([]()
+	{
+		PWGBiomeTravel::Back();
+		return FReply::Handled();
+	}));
 	Button(TEXT("Refresh"), FOnClicked::CreateSP(this, &SPWGBiomeAtlas::Refresh));
 
 	Brush.ImageSize = FVector2f(Size, Size);
@@ -62,6 +76,8 @@ void SPWGBiomeAtlas::Construct(const FArguments& Args)
 				SNew(SScaleBox).Stretch(EStretch::ScaleToFit)
 				[SAssignNew(Image, SImage).Image(&Brush)]
 			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(3)
+			[SNew(STextBlock).AutoWrapText(true).Text_Static(&PWGBiomeTravel::Status)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(3)[SAssignNew(Legend, SWrapBox).UseAllottedSize(true)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(3)[SAssignNew(Readout, STextBlock).AutoWrapText(true)]
 		]
@@ -177,7 +193,25 @@ void SPWGBiomeAtlas::DrawMap()
 	};
 	if (bBiomes)
 	{
-		for (int32 I = 0; I < Rules.Num(); ++I) Key(Rules[I].DebugColor, NameOf(I));
+		for (int32 I = 0; I < Rules.Num(); ++I)
+		{
+			Legend->AddSlot().Padding(2)
+			[
+				SNew(SButton)
+				.ToolTipText(FText::FromString(TEXT("Travel in Play In Editor. Search up to 20 km from the camera pawn.")))
+				.OnClicked_Lambda([this, Id = Rules[I].Id]()
+				{
+					PWGBiomeTravel::Go(Id, bCore);
+					return FReply::Handled();
+				})
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+					[SNew(SImage).Image(FCoreStyle::Get().GetBrush("WhiteBrush")).DesiredSizeOverride(FVector2D(14,14)).ColorAndOpacity(FLinearColor::FromSRGBColor(Rules[I].DebugColor))]
+					+ SHorizontalBox::Slot().AutoWidth().Padding(4,0)[SNew(STextBlock).Text(FText::FromString(NameOf(I)))]
+				]
+			];
+		}
 	}
 	else
 	{

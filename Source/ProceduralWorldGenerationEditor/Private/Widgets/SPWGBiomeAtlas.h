@@ -47,4 +47,5 @@ private:
 	FVector2D Centre = FVector2D::ZeroVector;
 	double SpanKm = 12;
 	EView View = EView::Blend;
+	bool bCore = false;
 };

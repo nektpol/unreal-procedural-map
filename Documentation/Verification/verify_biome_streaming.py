@@ -2,7 +2,7 @@
 import unreal
 
 
-def verify_streaming(u):
+def verify_streaming(u, surface_check=None):
     world = u.get_editor_subsystem(u.UnrealEditorSubsystem).get_game_world()
     assert world and world.get_name().endswith("DevelopProceduralWorld")
     pawn = u.GameplayStatics.get_player_pawn(world, 0)
@@ -55,6 +55,8 @@ def verify_streaming(u):
             return
         lod = next(i for i, d in enumerate((24000, 48000, 72000, 96000, 132000)) if abs(x) <= d)
         assert len(verts) == (240 // max(1, lod * 2) - 1) ** 2 + 960, ("LOD", lod, len(verts))
+        if surface_check:
+            surface_check(manager, chunk, lod, x)
         if abs(x) > 36000:
             assert not plants, "foliage beyond range"
         if x >= 0:
@@ -114,4 +116,4 @@ def verify_streaming(u):
     state["handle"] = u.register_slate_post_tick_callback(step)
 
 
-verify_streaming(unreal)
+verify_streaming(unreal, globals().get("surface_check"))

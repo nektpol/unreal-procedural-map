@@ -4,6 +4,7 @@
 
 #include "Widgets/SPWGMonitor.h"
 #include "Widgets/SPWGBiomeAtlas.h"
+#include "PWGBiomeTravel.h"
 
 #include "Framework/Docking/TabManager.h"
 #include "Framework/Commands/UIAction.h"
@@ -40,6 +41,7 @@ void FProceduralWorldGenerationEditorModule::StartupModule()
 
 void FProceduralWorldGenerationEditorModule::ShutdownModule()
 {
+	PWGBiomeTravel::Shutdown();
 	UToolMenus::UnRegisterStartupCallback(this);
 	UToolMenus::UnregisterOwner(this);
 

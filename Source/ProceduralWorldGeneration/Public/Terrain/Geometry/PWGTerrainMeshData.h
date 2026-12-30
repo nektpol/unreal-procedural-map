@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "ProceduralMeshComponent.h"
+#include "Terrain/Surface/PWGSurfaceBlend.h"
 #include "Curves/RichCurve.h"
 #include "PWGTerrainMeshData.generated.h"
 
@@ -21,6 +22,8 @@ public:
 	const TArray<FVector2D>& GetUVs() const { return UVs; }
 	const TArray<FVector>& GetNormals() const { return Normals; }
 	const TArray<FProcMeshTangent>& GetTangents() const { return Tangents; }
+	const TArray<FVector2D>& GetBiomeUVs() const { return BiomeUVs; }
+	const TArray<FVector2D>& GetBiomeUVs2() const { return BiomeUVs2; }
 	const TArray<FColor>& GetVertexColors() const { return VertexColors; }
 
 	FTerrainMeshData() = default;
@@ -40,6 +43,7 @@ public:
 		const int32 InLevelOfDetail = 0
 		);
 	
+	FPWGSurfaceGrid SurfaceGrid;
 	void ApplyBiomeShading(const FPWGBiomeShading& Shading);
 	uint64 GetAllocatedBytes() const;
 	
@@ -52,6 +56,10 @@ private:
 
 	UPROPERTY()
 	TArray<FVector2D> UVs;
+
+	// UV1 stores desert (X) and snow (Y) coverage. UV0 remains available for terrain textures.
+	TArray<FVector2D> BiomeUVs;
+	TArray<FVector2D> BiomeUVs2; // UV2.x tundra, UV2.y reserved
 
 	UPROPERTY()
 	TArray<FVector> Normals;

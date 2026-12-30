@@ -4,6 +4,7 @@
 #include "Terrain/Actors/PWGTerrainChunk.h"
 #include "Terrain/Actors/PWGTerrainManager.h"
 #include "Biomes/PWGBiomeSampler.h"
+#include "Terrain/Surface/PWGSurfaceLibrary.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
 #include "Terrain/Foliage/PWGFoliageComponent.h"
@@ -99,6 +100,9 @@ void APWGTerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGe
 		NoiseMap = FNoiseMap();
 	}
 
+	SurfaceDataTexture = nullptr;
+	SurfaceInstance = nullptr;
+	SurfaceGrid = {};
 	CurrentLOD = INDEX_NONE;
 	DesiredLOD = GenerationParameters.LevelOfDetail;
 
@@ -160,6 +164,15 @@ void APWGTerrainChunk::GenerateNoiseMap()
 	NoiseMap = FNoiseMap::GenerateNoiseMap(GenerationParameters.MapChunkSize, GenerationParameters.MapChunkSize, GenerationParameters.NoiseGenerationParameters);
 }
 
+TArray<FPWGSurfaceContribution> APWGTerrainChunk::SampleSurfaceBlend(FVector2D WorldXY) const
+{
+	if (!SurfaceGrid.Cells) return {};
+	const double Size = GenerationParameters.GetChunkWorldSize();
+	if (Size <= 0) return {};
+	const auto Delta = (WorldXY - FVector2D(GetActorLocation())) / Size;
+	return SurfaceGrid.Sample({Delta.X + .5, .5 - Delta.Y});
+}
+
 void APWGTerrainChunk::ResetChunk()
 {
 	const FTerrainProfilerPtr Profiler = GetTerrainProfiler();
@@ -192,6 +205,9 @@ void APWGTerrainChunk::ResetChunk()
 		bCollisionMeshGenerated = false;
 	}
 
+	SurfaceDataTexture = nullptr;
+	SurfaceInstance = nullptr;
+	SurfaceGrid = {};
 	CurrentLOD = INDEX_NONE;
 	DesiredLOD = INDEX_NONE;
 
@@ -1009,6 +1025,9 @@ ETerrainRequestOutcome APWGTerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap
 	}
 
 	InvalidateGeneratedTextures(CurrentLOD);
+	SurfaceDataTexture = nullptr;
+	SurfaceInstance = nullptr;
+	SurfaceGrid = {};
 	NoiseMap = MoveTemp(InNoiseMap);
 
 	GenerateChunk();
@@ -1051,11 +1070,15 @@ void APWGTerrainChunk::RequestMeshData()
 
 			TSharedPtr<const FPWGBiomeShading> Shading;
 			const auto* Manager = Cast<APWGTerrainManager>(Chunk.GetOwner());
-			if (Manager && Manager->BiomeTintStrength > 0.f)
+			const bool bBuildGrid = Manager && Manager->SurfaceLibrary && Manager->SurfaceBlend.CellsPerChunk > 0 && Chunk.SurfaceGrid.Cells == 0;
+			if (Manager && (Manager->BiomeTintStrength > 0.f || bBuildGrid))
 			{
-				Shading = MakeShared<FPWGBiomeShading>(FPWGBiomeShading{
+				auto Inputs = MakeShared<FPWGBiomeShading>(FPWGBiomeShading{
 					Manager->MakeBiomeSampler(), FVector2D(Chunk.GetActorLocation()),
 					Chunk.GenerationParameters.WaterLevel, Manager->BiomeTintStrength});
+				if (bBuildGrid)
+					Inputs->Surfaces = FPWGSurfacePlan::Capture(Manager->SurfaceLibrary.Get(), Inputs->Sampler.GetRules(), Manager->SurfaceBlend);
+				Shading = Inputs;
 			}
 
 			FPWGTerrainGenerationTask::RequestTrackedMeshData(
@@ -1115,9 +1138,10 @@ ETerrainRequestOutcome APWGTerrainChunk::OnMeshDataReceived(const FTerrainMeshDa
 	}
 
 	CurrentLOD = CompletedLOD;
+	if (MeshData.SurfaceGrid.Cells > 0) SurfaceGrid = MeshData.SurfaceGrid;
 
 	// Queue the current texture contents before publishing the new mesh to the renderer.
-	ApplyColoredTextureToMesh();
+	if (!ApplySurfaceMaterial()) ApplyColoredTextureToMesh();
 
 	{
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_VisualMeshSectionCreation);
@@ -1129,6 +1153,7 @@ ETerrainRequestOutcome APWGTerrainChunk::OnMeshDataReceived(const FTerrainMeshDa
 			MeshData.GetTriangles(),
 			MeshData.GetNormals(),
 			MeshData.GetUVs(),
+			MeshData.GetBiomeUVs(), MeshData.GetBiomeUVs2(), {},
 			MeshData.GetVertexColors(),
 			MeshData.GetTangents(),
 			false);
@@ -1415,6 +1440,7 @@ void APWGTerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryDa
 
 	TArray<const UTexture2D*, TInlineAllocator<5>> Textures;
 
+	Textures.AddUnique(SurfaceDataTexture.Get());
 	Textures.AddUnique(RetainedTextureResource.Get());
 	Textures.AddUnique(CachedColoredTexture.Get());
 	Textures.AddUnique(CachedGrayscaleTexture.Get());
@@ -1451,7 +1477,7 @@ void APWGTerrainChunk::CollectTextureMemory(FTerrainChunkMemoryData& OutMemoryDa
 		}
 
 		++OutMemoryData.TextureCount;
-		OutMemoryData.EstimatedTextureBytes += static_cast<uint64>(Width) * static_cast<uint64>(Height) * 4ull;
+		OutMemoryData.EstimatedTextureBytes += static_cast<uint64>(Width) * static_cast<uint64>(Height) * (Texture == SurfaceDataTexture.Get() ? 16ull : 4ull);
 	}
 }
 
@@ -1465,7 +1491,7 @@ void APWGTerrainChunk::BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryDat
 
 	OutMemoryData.NoiseColorsBytes = NoiseMap.GetColorsAllocatedBytes();
 
-	OutMemoryData.CachedMeshDataBytes = TerrainMeshData.GetAllocatedBytes();
+	OutMemoryData.CachedMeshDataBytes = TerrainMeshData.GetAllocatedBytes() + SurfaceGrid.GetAllocatedBytes();
 
 	OutMemoryData.VisualMesh = GetProceduralMeshMemory(TerrainMesh);
 

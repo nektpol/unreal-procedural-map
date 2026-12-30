@@ -22,20 +22,25 @@ TArray<FPWGBiomeRule> UPWGBiomePalette::Defaults()
 	Add(TEXT("TemperateGrassland"), .51f, .46f, FColor(154, 197, 83), FLinearColor(1.06f, 1.08f, .84f));
 	Add(TEXT("TemperateWoodland"), .50f, .78f, FColor(40, 122, 70), FLinearColor(.60f, .85f, .76f));
 	Add(TEXT("DryGrassland"), .63f, .21f, FColor(213, 158, 69), FLinearColor(1.65f, .99f, .53f));
-	Add(TEXT("Desert"), .91f, .09f, FColor(255, 220, 152), FLinearColor(1.98f, 1.17f, .82f));
+	Add(TEXT("Desert"), .91f, .09f, FColor(255, 220, 152), FLinearColor(1.85f, .57f, .19f)).bDesertSurface = true;
 	Add(TEXT("Tropical"), .87f, .76f, FColor(0, 174, 143), FLinearColor(.56f, 1.12f, .94f));
 	Add(TEXT("Taiga"), .24f, .65f, FColor(54, 100, 129), FLinearColor(.65f, .89f, 1.25f));
-	Add(TEXT("Tundra"), .10f, .26f, FColor(160, 155, 190), FLinearColor(1.23f, 1.01f, 1.36f));
+	Add(TEXT("Tundra"), .10f, .26f, FColor(160, 155, 190), FLinearColor(1.86f, .34f, 1.38f)).bTundraSurface = true;
 	auto& Alpine = Add(TEXT("Alpine"), .04f, .50f, FColor(231, 245, 255), FLinearColor(1.35f, 1.28f, 1.85f));
 	Alpine.MinimumAltitude = 40.f;
+	Alpine.bSnowSurface = true;
 	Alpine.MoistureTolerance = .8f;
 	Alpine.Weight = 1.5f;
 	return Result;
 }
 
-FColor FPWGBiomeShading::VertexColor(const FVector& LocalVertex) const
+FColor FPWGBiomeShading::VertexColor(const FVector& LocalVertex, float* OutDesertCoverage, float* OutSnowCoverage,
+	float* OutTundraCoverage) const
 {
 	const auto Sample = Sampler.Evaluate(OriginCm + FVector2D(LocalVertex), (float(LocalVertex.Z) - WaterLevel) * .01f);
+	if (OutTundraCoverage) *OutTundraCoverage = Strength > 0.f ? Sample.TundraCoverage : 0.f;
+	if (OutSnowCoverage) *OutSnowCoverage = Strength > 0.f ? Sample.SnowCoverage : 0.f;
+	if (OutDesertCoverage) *OutDesertCoverage = Strength > 0.f ? Sample.DesertCoverage : 0.f;
 	if (Sample.Dominant == INDEX_NONE || Strength <= 0.f) return FColor::White;
 
 	FLinearColor Tint = FLinearColor::Black;
@@ -111,11 +116,15 @@ FPWGBiomeSample FPWGBiomeSampler::Evaluate(FVector2D WorldCm, float AltitudeMetr
 	}
 	// Subtract the best score before exponentiation to avoid underflow in sparse palettes.
 	float Sum = 0;
+	float SnowWeight = 0;
 	for (int32 I = 0; I < Rules.Num(); ++I)
 	{
 		float& W = Out.Weights[I];
 		W = W == -MAX_flt ? 0.f : FMath::Exp(W - Best);
 		Sum += W;
+		if (Rules[I].bDesertSurface) Out.DesertWeight += W;
+		if (Rules[I].bTundraSurface) Out.TundraWeight += W;
+		if (Rules[I].bSnowSurface) SnowWeight += W;
 		if (W <= 0) continue;
 		if (Out.Dominant == INDEX_NONE || W > Out.Weights[Out.Dominant])
 		{
@@ -127,6 +136,17 @@ FPWGBiomeSample FPWGBiomeSampler::Evaluate(FVector2D WorldCm, float AltitudeMetr
 	if (Sum > 0)
 	{
 		for (float& W : Out.Weights) W /= Sum;
+		Out.DesertWeight /= Sum;
+		Out.TundraWeight /= Sum;
+		Out.TundraCoverage = FMath::SmoothStep(.09f, .52f, Out.TundraWeight);
+		// Form patchy foothills before the alpine rule dominates. Keep gameplay weights intact.
+		Out.SnowCoverage = FMath::SmoothStep(.025f, .50f, SnowWeight / Sum);
+		// Boost broad transition zones where several rules compete, without colouring remote biomes.
+		if (Out.DesertWeight > 0.f)
+		{
+			Out.DesertCoverage = FMath::SmoothStep(.07f, .34f, Out.DesertWeight)
+				* FMath::SmoothStep(.2f, 1.f, Out.DesertWeight / Out.Weights[Out.Dominant]);
+		}
 	}
 	return Out;
 }
