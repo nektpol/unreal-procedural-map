@@ -40,6 +40,7 @@ void UPWGTerrainDebugComponent::BeginPlay()
 
 void UPWGTerrainDebugComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	SyncModifierView(false);
 	SetComponentTickEnabled(false);
 
 	ClearScreenMessages();
@@ -63,6 +64,8 @@ void UPWGTerrainDebugComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	if (ModifierView && TerrainManager.IsValid()) RefreshModifierView();
+	if (ModifierView && !DebugSettings.bEnabled) return;
 	if (!DebugSettings.bEnabled || !TerrainManager.IsValid())
 	{
 		ClearChunkLabels();
@@ -168,7 +171,8 @@ void UPWGTerrainDebugComponent::ApplyDebugSettings()
 		|| DebugSettings.bDrawGenerationState
 		|| DebugSettings.bDrawCollisionState;
 
-	SetComponentTickEnabled(bShouldTick);
+	SyncModifierView(DebugSettings.bShowModifiers && TerrainManager.IsValid());
+	SetComponentTickEnabled(bShouldTick || ModifierView.IsValid());
 
 	if (!bShouldTick || !DebugSettings.bShowCurrentChunk)
 	{

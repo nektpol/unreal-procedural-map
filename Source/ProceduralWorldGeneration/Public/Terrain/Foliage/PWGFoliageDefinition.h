@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "GameplayTagContainer.h"
 #include "PWGFoliageDefinition.generated.h"
 
 class UStaticMesh;
@@ -30,6 +31,10 @@ class PROCEDURALWORLDGENERATION_API UPWGFoliageDefinition : public UDataAsset
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Grass")
 	TObjectPtr<UStaticMesh> Mesh = nullptr;
+
+	/** A modifier can select this layer by any of these tags or their parents. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Terrain Modifiers")
+	FGameplayTagContainer FoliageTags;
 
 	/** Target spacing between clumps. Limited to 320 cells per axis. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Placement", meta = (ClampMin = "1"))

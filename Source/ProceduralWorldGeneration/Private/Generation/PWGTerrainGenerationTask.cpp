@@ -41,7 +41,7 @@ void FPWGTerrainGenerationTask::RequestMeshData(const FNoiseMap& NoiseMap, float
 		bCollisionMesh);
 }
 
-void FPWGTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FTerrainTrackedNoiseMapPtr)> Callback, FTerrainProfilingContext ProfilingContext)
+void FPWGTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height, const FNoiseMapGenerationParameters& Parameters, TFunction<void(FTerrainTrackedNoiseMapPtr)> Callback, FTerrainProfilingContext ProfilingContext, TFunction<void(FNoiseMap&)> HeightEdits, FNoiseMap Source)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseDispatch);
 	const double DispatchTime = ProfilingContext.IsValid()
@@ -51,7 +51,7 @@ void FPWGTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height
 	ProfilingContext.MarkRequestDispatched();
 
 	Async(EAsyncExecution::ThreadPool,
-		[Width, Height, Parameters, DispatchTime, ProfilingContext, Callback = MoveTemp(Callback)]() mutable
+		[Width, Height, Parameters, DispatchTime, ProfilingContext, Callback = MoveTemp(Callback), HeightEdits = MoveTemp(HeightEdits), Source = MoveTemp(Source)]() mutable
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseWorker);
 			if (DispatchTime > 0.0 && ProfilingContext.IsValid())
@@ -69,8 +69,10 @@ void FPWGTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height
 			FNoiseMap NoiseMap = [&]() -> FNoiseMap
 			{
 				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_NoiseGeneration);
+				if (Source.IsValid()) return MoveTemp(Source);
 				return FNoiseMap::GenerateNoiseMap(Width, Height, Parameters);
 			}();
+			if (HeightEdits) HeightEdits(NoiseMap);
 
 			const double GenerationEndTime = GenerationStartTime > 0.0
 				? FPlatformTime::Seconds()
@@ -114,7 +116,7 @@ void FPWGTerrainGenerationTask::RequestTrackedNoiseMap(int32 Width, int32 Height
 		});
 }
 
-void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh, TSharedPtr<const FPWGBiomeShading> Shading)
+void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap, float CellSize, float HeightMultiplier, const FRichCurve& HeightCurve, int32 LevelOfDetail, TFunction<void(FTerrainTrackedMeshDataPtr)> Callback, FTerrainProfilingContext ProfilingContext, bool bCollisionMesh, TSharedPtr<const FPWGBiomeShading> Shading, int32 CollisionAxis)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionDispatch);
 	ProfilingContext.LOD = LevelOfDetail;
@@ -152,7 +154,7 @@ void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap
 	ProfilingContext.MarkRequestDispatched();
 
 	Async(EAsyncExecution::ThreadPool,
-		[InputPayload = MoveTemp(InputPayload), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, Shading = MoveTemp(Shading), ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, ResultMemoryCategory, Callback = MoveTemp(Callback)]() mutable
+		[CollisionAxis, InputPayload = MoveTemp(InputPayload), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail, Shading = MoveTemp(Shading), ProfilingContext, DispatchTime, WorkerWaitOperation, GenerationOperation, DeliveryOperation, ResultMemoryCategory, Callback = MoveTemp(Callback)]() mutable
 		{
 			TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshOrCollisionWorker);
 			if (DispatchTime > 0.0 && ProfilingContext.IsValid())
@@ -172,7 +174,9 @@ void FPWGTerrainGenerationTask::RequestTrackedMeshData(const FNoiseMap& NoiseMap
 				if (GenerationOperation == ETerrainProfilingOperation::CollisionGeneration)
 				{
 					TRACE_CPUPROFILER_EVENT_SCOPE(PWG_CollisionGeneration);
-					return FTerrainMeshData(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
+					FTerrainMeshData Physics(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);
+					if (LevelOfDetail == 0 && CollisionAxis > 1) Physics.PartitionCollision(CollisionAxis);
+					return Physics;
 				}
 				TRACE_CPUPROFILER_EVENT_SCOPE(PWG_MeshGeneration);
 				FTerrainMeshData Visual(InputPayload->GetData(), CellSize, HeightMultiplier, HeightCurve, LevelOfDetail);

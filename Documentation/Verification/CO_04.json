@@ -1,0 +1,43 @@
+{
+  "workload": "TM_12.json",
+  "modes": {
+    "sync": {
+      "async_collision_cooking": false,
+      "collision_tiles_per_axis": 1,
+      "schedule_collision_replacements": false
+    },
+    "whole": {
+      "async_collision_cooking": true,
+      "collision_tiles_per_axis": 1,
+      "schedule_collision_replacements": false
+    },
+    "tiles": {
+      "async_collision_cooking": true,
+      "collision_tiles_per_axis": 3,
+      "schedule_collision_replacements": false
+    },
+    "scheduled": {
+      "async_collision_cooking": true,
+      "collision_tiles_per_axis": 3,
+      "schedule_collision_replacements": true
+    }
+  },
+  "manager": {
+    "max_concurrent_collision_tasks": 2,
+    "max_collision_tile_starts_per_frame": 2,
+    "max_collision_publications_per_frame": 2,
+    "collision_scheduling_budget_ms": 2,
+    "collision_promotion_frames": 8
+  },
+  "passes": [
+    "scheduled",
+    "tiles",
+    "whole",
+    "sync",
+    "sync",
+    "whole",
+    "tiles",
+    "scheduled"
+  ],
+  "memory_stride": 2
+}

@@ -116,6 +116,7 @@ void FPWGSurfaceGrid::Build(const FPWGBiomeShading& Shading, const FNoiseMap& No
 	Table = Plan.Table;
 	Cells = Plan.Cells;
 	Limit = Plan.Limit;
+	if (Plan.BuildPatch) Plan.BuildPatch(Patch);
 	Points.Reserve((Cells+1)*(Cells+1));
 	const FVector2D Extent(Noise.GetWidth()-1, Noise.GetHeight()-1);
 	FSurfaceAccumulator Mix;
@@ -161,6 +162,16 @@ TArray<FPWGSurfaceContribution> FPWGSurfaceGrid::Sample(FVector2D UV) const
 			for (int32 K = 0; K < Limit; ++K)
 				Mix.Add(Corner.Indices[K], W * Corner.Weights[K]);
 		}
+	}
+	if (Patch.Cells)
+	{
+		FSurfaceAccumulator Overlay;
+		float Coverage = 0.f;
+		Patch.Sample(UV,[&](int32 Index,float W){ Overlay.Add(Index,W); Coverage += W; });
+		const float Base = FMath::Max(0.f,1.f-Coverage/255.f);
+		if (Base <= UE_SMALL_NUMBER) Mix.Items.Reset();
+		else for (auto& Item : Mix.Items) Item.Weight *= Base;
+		for (const auto& Item : Overlay.Items) Mix.Add(Item.Index,Item.Weight);
 	}
 	Mix.Finish(Limit);
 	for (const auto& Item : Mix.Items)

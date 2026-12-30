@@ -25,6 +25,8 @@ class APWGTerrainChunk;
 class UPWGSurfaceDefinition;
 class UPWGSurfaceLibrary;
 class UPWGEnvironmentLayers;
+class UPWGModifierLibrary;
+class UPWGModifierRegistry;
 class UPWGTerrainDebugComponent;
 struct FTerrainDebugSnapshot;
 struct FPWGBiomePreview;
@@ -42,6 +44,43 @@ class PROCEDURALWORLDGENERATION_API APWGTerrainManager : public AActor
 public:
 
 	APWGTerrainManager();
+
+	/** Schedule runtime collision work through the manager. Disable for immediate CO 02 callbacks. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Terrain|Generation|Collision Scheduling")
+	bool bScheduleCollisionReplacements = true;
+
+	/** Includes the first tile of a new chunk and later tiles of a replacement. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Terrain|Generation|Collision Scheduling", meta=(ClampMin="1", EditCondition="bScheduleCollisionReplacements"))
+	int32 MaxCollisionTileStartsPerFrame = 2;
+
+	/** One initial chunk or one connected terrain edit counts as one publication. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Terrain|Generation|Collision Scheduling", meta=(ClampMin="1", EditCondition="bScheduleCollisionReplacements"))
+	int32 MaxCollisionPublicationsPerFrame = 2;
+
+	/** Shared game-thread milliseconds. Zero disables timing. Each nonempty queue can always advance once. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Terrain|Generation|Collision Scheduling", meta=(ClampMin="0", EditCondition="bScheduleCollisionReplacements"))
+	float CollisionSchedulingBudgetMs = 2.f;
+
+	/** Promote waiting work ahead of new work after this many frames. Zero uses streaming priority only. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Terrain|Generation|Collision Scheduling", meta=(ClampMin="0", EditCondition="bScheduleCollisionReplacements"))
+	int32 CollisionPromotionFrames = 8;
+
+	UPROPERTY(VisibleInstanceOnly, Transient, BlueprintReadOnly, Category="Terrain|Generation|Collision Scheduling")
+	int32 CollisionTileStartsThisFrame = 0;
+
+	UPROPERTY(VisibleInstanceOnly, Transient, BlueprintReadOnly, Category="Terrain|Generation|Collision Scheduling")
+	int32 CollisionPublicationsThisFrame = 0;
+
+	UPROPERTY(VisibleInstanceOnly, Transient, BlueprintReadOnly, Category="Terrain|Generation|Collision Scheduling")
+	int32 DeferredCollisionWork = 0;
+
+	/** Optional terrain edit presets and sampling settings. Assigning a library never edits terrain. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Terrain Modifiers")
+	TObjectPtr<UPWGModifierLibrary> ModifierLibrary;
+
+	/** Runtime edits owned by this manager, independent of chunk lifetime. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Terrain Modifiers")
+	TObjectPtr<UPWGModifierRegistry> ModifierRegistry;
 
 	/** Shared by the atlas, environment queries and ground shading. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Biomes")
@@ -171,6 +210,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Terrain|Data Access|Procedural")
 	bool TryEvaluateProceduralSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
 
+	/** Original procedural surface before registered edits. */
+	UFUNCTION(BlueprintCallable, Category="Terrain|Data Access|Procedural")
+	bool TryEvaluateOriginalSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
+
+	void RefreshModifiedHeights(const FBox2D& Previous, const FBox2D& Current,
+	const FBox2D& PreviousMask, const FBox2D& CurrentMask);
+	void RefreshModifierAreas(TConstArrayView<FBox2D> Heights, TConstArrayView<FBox2D> Masks);
+
 	UFUNCTION(BlueprintCallable, Category = "Terrain|Data Access")
 	bool TryGetOrEvaluateTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const;
 
@@ -204,7 +251,20 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend struct FPWGHeightEdits;
+	friend class APWGTerrainChunk;
+	TSet<FIntPoint> PendingHeightChunks;
+	TMap<TWeakObjectPtr<APWGTerrainChunk>, uint64> CollisionWork;
+	uint64 CollisionBudgetFrame = MAX_uint64;
+	double CollisionSpentMs = 0;
+	void PublishHeightGroups();
+	bool EvaluateSurfaceInternal(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData, bool bModified, FGuid IgnoreId = FGuid()) const;
 	friend class FPWGEnvironmentQueryTest;
+	friend class FPWGHeightRefreshTest;
+	friend class FPWGFoliageMaskTest;
+	friend struct FPWGFoliageMask;
+	friend class FPWGHeightEditTest;
+	friend class FPWGFoundationTest;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Terrain|Debug",
 		meta = (AllowPrivateAccess = "true",

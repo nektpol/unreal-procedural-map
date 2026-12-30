@@ -2,6 +2,8 @@
 
 
 #include "Terrain/Actors/PWGTerrainManager.h"
+#include "Terrain/Modifiers/PWGModifierRegistry.h"
+#include "Terrain/Modifiers/PWGHeightEdits.h"
 #include "Terrain/Foliage/PWGGrassBuild.h"
 #include "Biomes/PWGBiomeSampler.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -44,6 +46,7 @@ APWGTerrainManager::APWGTerrainManager()
 	PrimaryActorTick.bCanEverTick = true;
 
 	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Root")));
+	ModifierRegistry = CreateDefaultSubobject<UPWGModifierRegistry>(TEXT("ModifierRegistry"));
 
 	TerrainDebugComponent = CreateDefaultSubobject<UPWGTerrainDebugComponent>(TEXT("TerrainDebugComponent"));
 }
@@ -164,6 +167,7 @@ void APWGTerrainManager::UpdateTerrain()
 	UpdateChunkVisibility();
 
 	GenerationScheduler->ProcessCompletedResults();
+	PublishHeightGroups();
 	GenerationScheduler->Pump();
 
 	if (bUseSubmissionBudget)
@@ -287,6 +291,9 @@ void APWGTerrainManager::ClearTerrainChunks()
 	}
 
 	TerrainMap.Empty();
+	PendingHeightChunks.Reset();
+	CollisionWork.Reset();
+	DeferredCollisionWork = 0;
 	ChunkPool.Empty();
 	LastFrameVisibleTerrainChunks.Empty();
 	TRACE_BOOKMARK(TEXT("PWG TerrainClear.End manager=%s"), *GetPathName());
@@ -938,6 +945,54 @@ bool APWGTerrainManager::TryGetTerrainTypeAtLocation(const FVector2D& WorldLocat
 
 bool APWGTerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
 {
+	return EvaluateSurfaceInternal(WorldLocation,OutSurfaceData,true);
+}
+
+bool APWGTerrainManager::TryEvaluateOriginalSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const
+{
+	return EvaluateSurfaceInternal(WorldLocation,OutSurfaceData,false);
+}
+
+void APWGTerrainManager::RefreshModifiedHeights(const FBox2D& Previous, const FBox2D& Current,
+	const FBox2D& PreviousMask, const FBox2D& CurrentMask)
+{
+	check(IsInGameThread());
+	const FBox2D Heights[] = {Previous,Current};
+	const FBox2D Masks[] = {PreviousMask,CurrentMask};
+	RefreshModifierAreas(Heights,Masks);
+}
+
+void APWGTerrainManager::RefreshModifierAreas(TConstArrayView<FBox2D> Heights, TConstArrayView<FBox2D> Masks)
+{
+	check(IsInGameThread());
+	if (TerrainMap.IsEmpty() || (Heights.IsEmpty() && Masks.IsEmpty())) return;
+	auto Hits = [](TConstArrayView<FBox2D> Areas, const FBox2D& ChunkBounds)
+	{
+		for (const auto& Area : Areas)
+			if (Area.bIsValid && Area.Intersect(ChunkBounds)) return true;
+		return false;
+	};
+	// Include the one-sample normal halo. Adjacent chunks may share normals.
+	const double Reach = ChunkGenerationParameters.GetChunkWorldSize()*.5 + ChunkGenerationParameters.GetScaledCellSize();
+	bool bChanged = false;
+	for (const auto& Pair : TerrainMap)
+	{
+		auto* Chunk = Pair.Value.Get();
+		if (!IsValid(Chunk)) continue;
+		const FVector2D XY(Chunk->GetActorLocation());
+		const auto Bounds = FBox2D(XY,XY).ExpandBy(Reach);
+		const bool bHeight = Hits(Heights,Bounds);
+		if (!bHeight && !Hits(Masks,Chunk->GetChunkBounds())) continue;
+		PendingHeightChunks.Add(Pair.Key);
+		Chunk->BeginHeightRefresh(!bHeight);
+		bChanged = true;
+	}
+	// Game worlds coalesce edits before the next scheduler pump. Editor worlds may not tick.
+	if (bChanged && GenerationScheduler && !GetWorld()->IsGameWorld()) GenerationScheduler->Pump();
+}
+
+bool APWGTerrainManager::EvaluateSurfaceInternal(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData, bool bModified, FGuid IgnoreId) const
+{
 	TRACE_CPUPROFILER_EVENT_SCOPE(PWG_ProceduralSurfaceEvaluation);
 	PWG_PROFILE_SCOPE(TerrainProfiler, ProceduralSurfaceEvaluation);
 
@@ -966,7 +1021,7 @@ bool APWGTerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& World
 	const FVector ChunkLocation = GetChunkWorldLocation(ChunkCoord);
 	const FVector2D ChunkCenter(ChunkLocation.X, ChunkLocation.Y);
 
-	const FChunkGenerationParameters ChunkParams = GetChunkGenerationParameters(ChunkCoord);
+	FChunkGenerationParameters ChunkParams = GetChunkGenerationParameters(ChunkCoord);
 
 	const int32 MapSize = ChunkParams.MapChunkSize;
 
@@ -993,7 +1048,7 @@ bool APWGTerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& World
 		SampleCoordinate.X - StartSample.X,
 		SampleCoordinate.Y - StartSample.Y);
 
-	const FNoiseMap SamplingWindow = FNoiseMap::GenerateSamplingWindow(
+	FNoiseMap SamplingWindow = FNoiseMap::GenerateSamplingWindow(
 		MapSize,
 		MapSize,
 		StartSample,
@@ -1006,6 +1061,12 @@ bool APWGTerrainManager::TryEvaluateProceduralSurfaceData(const FVector2D& World
 
 	// Queries can precede GenerateTerrainChunks, which populates the chunk curve snapshot.
 	const FRichCurve& TerrainHeightCurve = HeightCurve ? HeightCurve->FloatCurve : ChunkParams.HeightCurve;
+	if (bModified && ModifierRegistry && ModifierRegistry->GetModifierCount())
+	{
+		if (HeightCurve) ChunkParams.HeightCurve = TerrainHeightCurve;
+		if (auto Apply = FPWGHeightEdits::Capture(this,ChunkParams,ChunkLocation,StartSample,SamplingWindow.GetWidth(),IgnoreId))
+			Apply(SamplingWindow);
+	}
 
 	float NoiseValue = 0.f;
 	float LocalHeight = 0.f;

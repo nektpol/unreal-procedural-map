@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Debug/PWGTerrainDebugColorMode.h"
 #include "Debug/PWGTerrainDebugInspectionMode.h"
+#include "Debug/PWGModifierDebugSettings.h"
 #include "PWGTerrainDebugSettings.generated.h"
 
 USTRUCT(BlueprintType)
@@ -15,6 +16,13 @@ struct PROCEDURALWORLDGENERATION_API FTerrainDebugSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug",
 		meta = (ToolTip = "Enables the terrain debug overlay and its periodic updates."))
 	bool bEnabled = false;
+
+	/** Can run independently of the chunk overlay. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Debug|Modifiers")
+	bool bShowModifiers = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Debug|Modifiers")
+	FPWGModifierDebugSettings Modifiers;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Chunks",
 		meta = (ToolTip = "Draws the boundaries of assigned chunks within the debug draw distance."))

@@ -51,7 +51,24 @@ bool APWGTerrainChunk::ApplySurfaceMaterial()
 			Data[Start+5] = D->HighPatchTint;
 			Data[Start+6] = FLinearColor(D->RockStartDegrees,D->RockFullDegrees,D->SnowRetention,D->WetnessResponse);
 		}
-		SurfaceDataTexture = UTexture2D::CreateTransient(Width,Height,PF_A32B32G32R32F,NAME_None,
+		// Preserve the base grid layout. Only edited chunks widen the texture, with a header at (Width,0).
+		const auto& Patch = SurfaceGrid.Patch;
+		int32 TexWidth = Width, TexHeight = Height;
+		if (Patch.Cells && !Patch.Pixels.IsEmpty())
+		{
+			TexWidth = FMath::Max(Width+1,Patch.Size.X);
+			TexHeight += Patch.Size.Y;
+			if (TexHeight > 16384) return false;
+			TArray<FLinearColor> Atlas;
+			Atlas.SetNumZeroed(TexWidth*TexHeight);
+			for (int32 Y=0; Y<Height; ++Y)
+				FMemory::Memcpy(&Atlas[Y*TexWidth],&Data[Y*Width],Width*sizeof(FLinearColor));
+			Atlas[Width] = FLinearColor(Patch.Offset.X,Patch.Offset.Y,Patch.Cells,Height);
+			for (int32 Y=0; Y<Patch.Size.Y; ++Y)
+				FMemory::Memcpy(&Atlas[(Y+Height)*TexWidth],&Patch.Pixels[Y*Patch.Size.X],Patch.Size.X*sizeof(FLinearColor));
+			Data = MoveTemp(Atlas);
+		}
+		SurfaceDataTexture = UTexture2D::CreateTransient(TexWidth,TexHeight,PF_A32B32G32R32F,NAME_None,
 			TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Data.GetData()), Data.Num()*sizeof(FLinearColor)));
 		if (!SurfaceDataTexture) return false;
 		SurfaceDataTexture->SRGB = false;

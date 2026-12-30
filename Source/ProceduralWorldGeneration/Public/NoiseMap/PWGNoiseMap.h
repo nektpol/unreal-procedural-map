@@ -23,6 +23,24 @@ public:
     TArray<float> GetValues() const { return Values; }
     TArray<FColor> GetColors() const { return Colors; }
     const TArray<float>& GetValuesRef() const { return Values; }
+    // Optional padded local heights after curve evaluation. Raw noise stays unchanged.
+    bool HasModifiedHeights() const { return !ModifiedHeights.IsEmpty(); }
+    bool UsesDetailedCollision() const { return bDetailedCollision; }
+    int32 ResolveVisualLOD(int32 Requested) const { return FMath::Min(Requested, MaxVisualLOD); }
+
+    // Rebuild from immutable source samples, never from the previous edit.
+    FNoiseMap CopySource() const
+    {
+        FNoiseMap Result;
+        Result.Width = Width;
+        Result.Height = Height;
+        Result.GenerationParameters = GenerationParameters;
+        Result.NoiseNormalizeMode = NoiseNormalizeMode;
+        Result.Values = Values;
+        Result.Colors = Colors;
+        return Result;
+    }
+    float ModifiedHeight(int32 X, int32 Y) const { return ModifiedHeights[GetPaddedIndex(X,Y)]; }
     const TArray<FColor>& GetColorsRef() const { return Colors; }
     const FNoiseMapGenerationParameters& GetGenerationParameters() const { return GenerationParameters;}
     
@@ -74,7 +92,7 @@ public:
     
     uint64 GetValuesAllocatedBytes() const
     {
-        return static_cast<uint64>(Values.GetAllocatedSize());
+        return static_cast<uint64>(Values.GetAllocatedSize()) + ModifiedHeights.GetAllocatedSize();
     }
 
     uint64 GetColorsAllocatedBytes() const
@@ -88,6 +106,10 @@ public:
     }
 
 private:
+    friend struct FPWGHeightEdits;
+    TArray<float> ModifiedHeights;
+    bool bDetailedCollision = false;
+    int32 MaxVisualLOD = 6;
 
     UTexture2D* GenerateTextureInternal(bool bSRGB, const FTerrainProfilingContext& ProfilingContext, UTexture2D* ReusableTexture, bool bAllowResourceReuse) const;
 

@@ -19,6 +19,7 @@ public class ProceduralWorldGeneration : ModuleRules
 				"Core", 
 				"CoreUObject",
 				"Engine",
+				"GameplayTags",
 				"ProceduralMeshComponent",
 			}
 			);
@@ -27,6 +28,8 @@ public class ProceduralWorldGeneration : ModuleRules
 		PrivateDependencyModuleNames.AddRange(
 			new string[]
 			{
+				"Projects",
+				"PhysicsCore",
 				"Slate",
 				"SlateCore",
 				"RHI",

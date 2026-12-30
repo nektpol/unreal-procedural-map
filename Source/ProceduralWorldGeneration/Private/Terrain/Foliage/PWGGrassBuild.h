@@ -5,6 +5,7 @@
 #include "Terrain/Surface/PWGEnvironmentLayers.h"
 #include "Terrain/Foliage/PWGFoliageDefinition.h"
 #include "PWGGrassPlacement.h"
+#include "PWGFoliageMask.h"
 
 class UPWGFoliageComponent;
 class APWGTerrainManager;
@@ -33,6 +34,7 @@ struct FPWGGrassBuild
 	FVector2D Origin;
 	float WaterLevel, FarFraction, MediumFraction, TintStrength;
 	bool bFilter;
+	TArray<FPWGFoliageMask> Masks;
 	TOptional<FPWGBiomeSampler> Sampler;
 	TOptional<FPWGSnowProfile> Snow;
 	TArray<FPWGFoliageResponse, TInlineAllocator<8>> Responses;

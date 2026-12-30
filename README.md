@@ -19,6 +19,189 @@ Procedural World Generation (PWG) is an Unreal Engine plugin for generating and 
 
 The runtime and editor modules were built with Unreal Engine 5.8. For native integration, add `ProceduralWorldGeneration` to the consuming module’s dependencies.
 
+## Terrain modifiers (TM 01–12)
+
+Select **PWG Manager → Terrain Modifiers → Modifier Library**. The development example uses `TerrainModifiers/DA_PWG_Modifiers`. A manager may leave the slot empty. Preparing data does not register an edit.
+
+1. Duplicate a **PWG Modifier Definition** and edit its **Profile**. Foundation, DirtRoad, RiverChannel and Clearing demonstrate independent settings. Their values are examples. A blank Surface Id keeps the underlying surface. For foliage suppression an empty tag filter means all decorative layers.
+2. In a **PWG Modifier Library**, add the definition under a stable name. Several keys can share an asset. Duplicate the definitions too if you need an independent copy. Use **Settings** for spline approximation tolerance, maximum segment length and point budget. Distances are centimetres and angles are degrees.
+3. Use **Resolve Modifier** for lookup or **Prepare Modifier** on the library with a **PWG Modifier Request**. Supply the definition name, an optional owner GUID and world-space points. A closed polygon takes at least three ordered points without repeating the first. An open corridor needs at least two with per-point width and depth multipliers. Circle and box take a centre point. Width is the full width or diameter. Explicit Height is an absolute world Z.
+4. Branch on success. A failure returns a cleared record and an error. On success retain the returned modifier GUID for subsequent edits. An invalid input GUID requests a fresh one. A record copies the profile, revision, request, sampling settings and both optional float curves on the game thread. Editing the definition later does not change that snapshot. Increment the revision when changing a preset's meaning.
+
+Use Content Browser asset validation to check definitions and libraries. **Persistent** includes a committed edit in captures. **Remove With Owner** independently opts it into group removal.
+
+### Sampling a footprint or path
+
+1. Get **Modifier Library** from the manager. Make a **PWG Modifier Request** with Definition Id set to `Foundation`, `Clearing`, `DirtRoad` or `RiverChannel`. Use **Prepare Spline Modifier** with a Spline Component. The input points are replaced in the copy. A closed component supplies a polygon and an open one supplies a corridor. Use **Prepare Modifier** directly for already sampled world points, circles or boxes.
+2. Keep the successful record and use **Sample Modifier** with world XY in cm. Prepare again after moving the component or changing the profile. A failed preparation clears the output and returns an error. Sampling a valid record outside its influence still succeeds. Check **Inside** or **Influence** separately.
+3. Tune **Settings** on the library. Spline Tolerance bounds handle deviation from each chord in world space. Max Segment Length limits 3D chord length. Max Points rejects excessive detail without truncation. Use Spline Point Scale opts corridors into linear interpolation between control point Y (width) and Z (depth) multipliers. Component transforms affect positions. Profile dimensions are world cm. Constant segments and self-intersecting or degenerate polygons are rejected. Use a single simple outline without holes.
+
+**Signed Distance** is negative inside, zero at the boundary and positive outside. Positive Boundary Offset expands the shape. A box uses local X for length, Y for width and yaw in degrees. Corridors sweep linearly varying discs with round ends. Distance uses the minimum segment field, so negative magnitudes within overlapping sweeps are not exact distances to the union boundary. At path crossings the closest centreline segment supplies the path attributes, with the first segment winning ties.
+
+**Falloff** stays at one inside. Outside, distance divided by Blend Distance drives Edge Falloff. Zero blend gives a hard edge. **Influence** multiplies height falloff by Strength. Height uses Blend Distance unless the corridor overrides it. **Across** uses the nearest XY path position and local half-width. **Section Depth** multiplies Depth, local depth scale and Cross Section. Both curves use normalized inputs, fixed endpoints (1 at input 0 and 0 at input 1), clamped output and an inverse smoothstep default. Path Position includes interpolated Z. Distance Along Path measures horizontal distance. No height or foliage changes are applied.
+
+### Registering modifiers
+
+The manager's **Modifier Registry** component owns game-thread records independently of the chunk pool. It has no tick. Registration is in memory only.
+
+1. Prepare a request directly or take **Request** from the result of **Prepare Spline Modifier**. Keep the same GUID for preview and submission. A blank GUID generates a fresh ID on every preparation.
+2. Call **Preview Modifier** on the component. Set **Update** for an existing ID. Inspect **Error**, **Policy**, **Blocked By**, **Review With** and **Possible Contacts**. Preview never changes the registry.
+3. Use **Register Modifier** for a new ID or **Update Modifier** to move or replace a stored record. Both recheck against current presets and rules. **Approve Review** accepts all review contacts found at submission time, including any new ones. It cannot override a rejection. Check the return value before accepting the decision ID. A failed replacement leaves the old record indexed.
+4. **Get Modifier** returns a copy. **Get Modifiers In Area** accepts world XY minimum and maximum corners in cm and returns conservative bounds hits including the blend and foliage margins. **Get Modifiers At Point** tests geometry, optionally including margins. Both order IDs by ascending layer, priority and GUID. **Get Modifier Revision** changes on successful edits, independently of the preset revision.
+5. **Remove Modifier** removes one entry. Call **Remove Modifiers For Owner** with a valid owner GUID during demolition to release matching entries that have **Remove With Owner** enabled. End Play clears all records.
+
+**DA_PWG_Modifiers → Registry** controls cell size, maximum cells, contact tolerance, sample budget and interaction pairs. Grid changes take effect on the next successful add or update. Large bounds use an overflow list. Queries covering too many cells scan registered records. Existing entries keep their prepared profiles when presets change. Update each entry to refresh it.
+
+**Policy order** is symmetric. Blocked gameplay tags reject first. A matching unordered pair of definition names overrides profile defaults. Otherwise Reject wins over Require Review, which wins over Allow. Empty or duplicate pairs fail validation. Overlap checks use the offset core shapes without blend or foliage margins. Touching edges count. The adaptive search conservatively reports unresolved contacts at the tolerance or sample limit under **Possible Contacts**. Decrease tolerance or raise the sample limit when very narrow gaps matter. Allow pairs need no contact test.
+
+### Preview and validate a footprint
+
+Any **Flatten** definition supports site checks. PWG receives world points and optional IDs. The caller owns the object, preview visuals, construction rules and approval UI.
+
+1. For a closed spline use **Prepare Spline Modifier**, then pass the returned **Request** to **Preview Modifier** on **Modifier Registry**. Reuse this request when submitting. For a move, use the existing modifier ID and enable **Update**.
+2. Break the returned **PWG Modifier Decision**, then break **Foundation**. Use **Target Height** for the intended world Z in cm including Height Offset. **Full Strength** indicates whether the core aims for the full plane. Lower strengths blend toward that plane. **Max Cut** and **Max Fill** measure the full correction needed.
+3. Use **Policy** for the overall decision. A site with valid measurements may still have conflicting overlaps. Display **Issues** for terrain failures and **Steepest Location** to highlight the worst sampled slope. Missing terrain, no interior samples or an invalid target prevent placement. Other operations return an empty Foundation report.
+4. Configure **Profile → Limits** on each definition. Slope uses the steepest sampled normal in degrees. Earthwork checks height range, cut and fill separately. Equality passes. Unless **Allow Underwater** is enabled, both sampled terrain and target must be at or above the manager's water level. **Register Modifier** and **Update Modifier** repeat the checks. Review approval cannot bypass failed limits.
+
+Preview samples procedural terrain including current edits, excluding the previous version of the request. It works without loaded chunks. **Height Samples Per Axis** sets the interior grid, plus up to four additional probes per division along the outline or path. The grid excludes points outside the offset core. Increase the resolution for narrow or irregular sites. Sampled limits can miss sub-grid features. Recheck when the footprint or registry changes, rather than continuously querying an unchanged site.
+
+### Runtime height edits
+
+Register, update or remove a request on the manager's registry. Edit the definition before registration or resubmit to refresh a stored profile. Generation snapshots the overlapping records in registry order. Strength and edge falloff blend each target into the current height.
+
+- Flatten uses a single world elevation for the entire footprint. Choose explicit height, sampled low or high, average or balanced cut and fill. The latter two use the same equal-area mean. The library's Height Samples Per Axis controls the interior grid. Extremes also include supplementary probes.
+- Raise and Lower add or subtract depth. Grade follows the interpolated path Z or an explicit elevation. Carve only cuts, using the section depth below the path, explicit elevation or current ground. Smooth averages nine original heights spaced by Smooth Radius Cells. Height Offset adjusts the target in world units.
+- Full Resolution Collision defaults on for affected chunks. Disable it for cheaper, coarser collision where narrow features are unnecessary. This does not increase render resolution or enable collision outside the collision range.
+
+### Local regeneration and LODs
+
+Adding, moving and removing a height edit queues the old and new footprints plus their blends and one sample of normal padding. The manager reuses cached source noise, discards superseded requests and prepares replacement heights, visible mesh, surface grid and required collision while the previous terrain remains active. A recycled chunk discards staged data and captures current edits on its next generation.
+
+- **Profile → Height → Max Visual LOD** caps the coarsest visible LOD on each affected chunk. Choose 0 for full resolution or 6 to follow the normal distance settings. The smallest cap wins on overlap. A cap cannot force a hidden chunk into view. Narrow paths can require more detail than large areas. **Full Resolution Collision** is independent. The sample Foundation preset uses 0. DirtRoad, RiverChannel and Clearing use 6.
+- **Is Height Refresh Pending** on a terrain chunk reports whether a replacement is underway. **Get Current LOD** returns the published visual level, or -1 without a mesh. Wait for terrain readiness before placing objects on the new collision. Loaded queries continue to report the published terrain during refresh. Procedural queries include committed changes immediately.
+- The manager uses the existing noise, mesh and collision task limits. **Max Submissions Per Frame** limits completed results and also limits replacement chunks when collision scheduling is disabled. With scheduling enabled, ready groups use the separate publication limit. Connected neighbors publish as one group to preserve seams. Large groups can exceed that budget and temporarily retain both sets of data.
+
+#### Asynchronous terrain collision
+
+**Chunk Generation Parameters → Collision → Async Collision Cooking** defaults on in game and PIE. Disable before generation to use synchronous cooking. Editor previews remain synchronous. **Max Concurrent Collision Tasks** limits scheduled collision jobs through cook completion. Start with the existing budget and measure before raising it. More concurrent work can increase temporary memory use.
+
+New chunks report collision readiness after activation. For live edits, the previous collision stays active while the replacement cooks on a spare component. Connected edits publish together after all required meshes and bodies are ready. **Is Collision Cooking** reports an in-flight physics cook. A finished body can still be waiting for neighboring chunks. Superseded cooks are discarded. Failed cooks retry synchronously on the spare component. This preserves the configured collision detail for grading and carving.
+
+The profiler's **CollisionCooking** scope measures game-thread staging and submission in asynchronous mode. Worker time is excluded. Compare edit-to-publication latency and frame intervals separately. Run `Documentation/Verification/verify_collision_cooking.py` in fresh development PIE using the TM 12 map and settings. The test reuses `TM_12.json` and expects a workload long enough to observe an active cook across frames.
+
+#### Localized collision updates
+
+**Chunk Generation Parameters → Collision → Collision Tiles Per Axis** controls the full-resolution asynchronous layout. Set it before generation. The default 3 creates nine bodies per detailed chunk. Use 1 for whole-chunk CO 01 behavior. The maximum is 8. Coarse collision, synchronous cooking, editor previews and grids too small to fill all tiles use one body.
+
+PWG partitions original faces by their UV centroids on a worker, preserving winding and shared border positions. It compares each tile's exact positions and indices against the published section. Only changed bodies cook and switch, including both sides of any changed seam. This works for overlapping edits, removals and changed corridor paths without type-specific bounds. The manager still generates the chunk mesh and checks all tiles. This optimization limits physics cooking and replacement.
+
+Use **Get Collision Tile Count** and **Get Last Collision Tiles Cooked** on the chunk to inspect the last publication. CollisionMesh is the first body. Use the manager's collision readiness and world traces for the complete ground. Increasing the grid adds components, duplicated border vertices and first-load work. Each chunk cooks tiles sequentially within one scheduler slot. A layout change, including the first transition to detailed terrain, rebuilds all bodies. See [CO 02 verification](Documentation/Verification/CO_02.md).
+
+#### Collision replacement scheduling
+
+**Terrain → Generation → Collision Scheduling** on the manager controls asynchronous tile starts and publication of ready ground in game worlds. These Blueprint settings apply on the next terrain update. Disabling **Schedule Collision Replacements** drains previously queued work and returns new cooks to immediate CO 02 callbacks. Editor previews remain synchronous.
+
+| Setting | Default | Effect |
+| --- | ---: | --- |
+| Max Collision Tile Starts Per Frame | 2 | Includes first tiles and continuations. Max Concurrent Collision Tasks separately caps outstanding chunk jobs. |
+| Max Collision Publications Per Frame | 2 | One new chunk or one connected terrain edit, including its visuals and any changed collision, counts as one publication. |
+| Collision Scheduling Budget Ms | 2 | Soft game-thread time for starts and publications combined. Zero removes the time limit. Each nonempty queue may run once even after an overrun. |
+| Collision Promotion Frames | 8 | Oldest waiting work takes precedence after this many frames. Zero disables promotion. |
+
+Each queue uses the current streaming source tier and distance. A connected group's highest priority member determines its rank. The wait clock starts when work becomes eligible, including a new wait for each tile. A connected edit stays on its previous ground until all required neighbors can switch together. Long corridors can exceed the soft budget. Mesh generation, worker execution and the existing result submission budget are separate.
+
+Inspect **Collision Tile Starts This Frame**, **Collision Publications This Frame** and **Deferred Collision Work** on the running manager. Deferred counts queued tiles, initial bodies waiting to publish and ready groups held by the limits. It excludes in-flight workers and incomplete groups. See [CO 03 verification](Documentation/Verification/CO_03.md).
+
+#### Collision profiling and validation
+
+The [CO 04 report](Documentation/Verification/CO_04.md) compares synchronous, whole async, tiled async and scheduled tiled collision. Configure [CO_04.json](Documentation/Verification/CO_04.json) and the shared TM 12 workload, run the PIE harness, then summarize the matching Unreal CSV captures. Use serial edit latency, game-thread submission cost and sampled collision buffers together. The game-thread cook scope excludes async Chaos worker time.
+
+Regular streaming can unload chunks and disable collision outside its range. Grid interpolation can differ slightly from triangle traces between vertices.
+
+### Foliage suppression
+
+1. On a modifier definition, enable **Profile → Foliage → Suppress Foliage**. Set **Clearance** in cm for extra space around the offset outline. A clump is excluded when its centre lies inside or within that clearance, including the boundary. Set clearance to account for leaves and wind beyond a clump's centre. Height blend distance and strength do not affect this test.
+2. Leave **Foliage Tags** empty to clear all PWG decorative layers, including untagged ones. To select a subset, assign tags under **Terrain Modifiers → Foliage Tags** on the foliage definitions. The modifier matches any listed tag, including descendants. The sample grass uses `PWG.Foliage.Grass`. The two wildflower layers use children of `PWG.Foliage.Flowers`. Select the parent to clear both flowers while preserving grass. Add your own gameplay tags for new layers.
+3. Use **Clearing** for foliage-only polygons. **Foundation**, **DirtRoad** and **RiverChannel** also clear foliage. Use the same registry workflow as for height edits. Preview leaves instances intact. **Is Foliage Suppressed** on the registry accepts world XY and a foliage definition and works on unloaded ground. This reports exclusion only, independent of slope, density or biome eligibility.
+
+Registration removes existing covered clumps from all distance bands. Subsequent builds capture the active footprints, so streaming or LOD changes cannot replant them. A move, removal or change of filter rebuilds affected layers using their original seeds and all remaining footprints. Restoration in Play follows the grass submission budget and any pending terrain refresh. A changed terrain mesh, biome or definition can also affect the resulting pattern. Update an existing request to refresh its stored modifier settings. Regenerate after editing foliage definitions.
+
+Only PWG decorative instances are affected. Game-owned resources, construction and removal decisions remain with the caller.
+
+#### Collision regression check in Play
+
+In DevelopProceduralWorld, use a temporary copy of Foundation with slope and earthwork checks disabled for this physics test. Place it across the seam at X = 12000 cm, Y = 0, extending 900 cm either side of the seam and 700 cm along it. Once both chunks have cooked collision, trace vertically on Visibility at X = 11800, 12000 and 12200. Each terrain hit should match the registered foundation elevation, loaded height and procedural height within 0.1 cm. Repeat at the opposite seam after moving the request to X = -12000. Check that removal restores original heights on both sides.
+
+This check exercises the physics cache. Comparing procedural mesh vertices alone cannot catch reuse of another chunk's cooked triangles. The PWG collision component includes positions and topology in the Unreal mesh ID.
+
+### Surface and environment masks
+
+Use any modifier definition with the universal terrain material. The sample Foundation and DirtRoad paint **PackedEarth**. RiverChannel paints **RiverGravel** and supplies a wet bank. Clearing keeps the original ground.
+
+1. Choose **Profile → Surface → Surface Id** from the manager's surface library. Build the texture arrays after adding a recipe. A nonzero coverage with an unknown or unbuilt key rejects the request. **None** preserves the ground texture. **Surface Coverage** sets the opacity inside the footprint.
+2. Set **Wetness**, **Snow Suppression** and **Rock Suppression** independently from 0 to 1. **Wetness Reach** is the distance in cm over which the wet bank fades outside the offset shape. Zero inherits **Blend Distance**. The other masks and the surface use Blend Distance. All use the definition's Edge Falloff. Height Strength and foliage clearance are independent. Set height operation to None and disable foliage suppression for a purely visual request.
+3. **Surface Blend → Mask Cells Per Chunk** on the manager sets the resolution for all edited chunks. The default 480 divisions give 50 cm spacing on a 240 m chunk. Regenerate after changing resolution or library settings. Update registered requests after editing their definitions.
+
+The registry applies surface opacity in increasing layer, priority and ID order. The strongest two distinct painted recipes per sample share the total painted weight. The universal material merges them with the biome mix by recipe ID before applying the existing contributor limit. Very narrow features can fall between mask samples. Edited chunks retain a cropped rectangular grid at 16 bytes per sample, plus the corresponding GPU texture area and row padding. Widely separated edits in one chunk can enlarge this rectangle.
+
+**Sample Surface Blend** returns the published, normalized blend at world XY. **Sample Environment Mask** on the registry returns exact committed modifier values, including outside loaded terrain. Environmental masks take the maximum influence per channel. The shader combines local wetness with rainfall, the existing elevation bank and **Set Wetness Field** by maximum before applying surface response. Snow and rock suppression reduce their respective material layers. These are visual controls. They do not change climate, water levels, flow, collision or foundation water checks. Surface-only updates reuse existing collision where available.
+
+### Grading and carving
+
+Select an **Open Corridor** definition in the modifier library. Supply points in world centimetres or use **Prepare Spline Modifier** with an open spline. Set each point's Z deliberately. PWG interpolates linearly between sampled points, so add points to represent vertical curves. Width Scale and Depth Scale vary along the path.
+
+The sample assets in **TerrainModifiers** are editable starting points. **DA_TM_DirtRoad** has a 6 cm crown, 10% flat centre and 3 m shoulder. It limits grade to 12 degrees, cut and fill to 1.5 m each and cross-section relief to 2 m. **DA_TM_RiverChannel** keeps 35% of the width at full depth and blends out over 4.5 m. Author points upstream to downstream. The preset allows level spans but rejects a rise in either the reference or designed bed. Disable Require Downhill for unconstrained carving.
+
+- **Grade** can cut or fill. Use **Path Elevation** for a sloping path or **Explicit** for a constant elevation. Height Offset shifts the centre. Under **Profile → Corridor**, positive Crown Height lowers both edges by that many cm. Negative values raise the edges.
+- **Carve** only cuts. Use **Path Elevation** for a designed bank elevation, **Explicit** for a fixed datum or **Existing Ground** for a trench relative to the input terrain. Depth times Depth Scale gives the full centre cut below that datum before Strength. A hollow already below the target stays intact.
+- **Flat Core Fraction** sets the fraction of half-width held level at the centre. The Cross Section curve shapes the remainder from centre value 1 to edge value 0. **Override Height Blend** lets the terrain return to existing ground over Height Blend Distance outside the edge. Paint, wet banks and foliage retain their own distances.
+- **Evaluate Corridor Height** takes a prepared record, XY and input ground Z and returns the isolated result plus the path direction, signed path grade (positive uphill), section depth and crown offset. Use the manager's surface queries for combined edits.
+
+Call **Preview Modifier** and read **Decision → Corridor**. Slope checks use the reference line in degrees. Grades can reject edges below the manager water level. **Require Downhill** on a Path Elevation carve compares each segment's reference and designed centre bed against Minimum Fall Percent in point order. Positive fall means downhill. Zero permits level sections. The first failing segment is zero-based. This check describes the design. Untouched hollows, partial strength and other modifiers can change actual drainage. Water, flow routing and road gameplay remain separate.
+
+Enable **Check Earthwork** for sampled cut, fill and ground height range across each section. The library controls Corridor Sample Spacing, Samples Per Side and Max Corridor Stations. Each control point is included. Exceeding the station budget rejects the request. These samples cover the core, exclude the previous version of the same edit and can miss terrain between probes. They do not measure shoulder volumes. Registration and updates repeat validation even after overlap approval. A rejected update preserves the existing edit.
+
+### Persistence and removal
+
+The game chooses when to save, the slot and the stable owner GUIDs. Each terrain manager has its own registry. Use a separate state per manager and match it to the correct world in the game save.
+
+1. Call **Capture Modifier State** on the registry before End Play. Check that Schema Version is nonzero before writing. Store the returned **PWG Modifier State** in your SaveGame, or use **Create Save Game Object → PWG Modifier Save Game**, set its **State** and call **Save Game to Slot**. Check the write result.
+2. On load configure the manager's world seed, libraries and surface recipes first. Regenerate any transient corridors to retain. Load the slot, check the cast, and pass **State** to **Restore Modifier State**. Do not separately register the same saved edits from actor construction.
+3. Inspect **Success**, **Error**, **Failed Id** and **Conflict Id**. Success replaces the persistent set, including when a valid save contains zero edits. **Keep Transient** defaults on. Turn it off to replace the entire registry. A review contact with a retained edit needs explicit **Approve Transient Reviews**. This approves all such reviews in that call. Hard blocks always fail. A failure leaves live edits and revision intact. After success, wait for pending height refreshes before tracing collision.
+4. **Remove Modifier** addresses a single GUID. **Remove Modifiers For Owner** respects Remove With Owner. **Clear Modifiers** selects persistent (default), transient only or all. Removal changes the live registry. Capture and write again to persist a demolition. An older save can still restore it.
+
+The example Foundation, Clearing and DirtRoad definitions persist. RiverChannel is transient by default so future hydrology can regenerate it. Duplicate its definition under another stable key and enable Persistent for player-dug channels.
+
+The snapshot stores a sorted list of sampled requests with owner and edit GUIDs, definition revisions and resolved foundation heights in cm. It omits generated meshes, foliage, masks and actor references. Loading reuses saved placement decisions and foundation planes, resolves the current assets and rebuilds the index. It does not rerun site selection, slope or earthwork previews. Previously approved saved pairs may still overlap unless now blocked.
+
+Increment **Revision** when changing the meaning of a definition or its curves. Increment the library's **World Revision** for incompatible world generation or interaction changes. PWG checks seed and revisions, without hashing assets or identifying the game map. Unknown schemas, mismatched revisions, invalid IDs, malformed geometry or missing definitions and required surfaces reject the entire restore. Migrate incompatible saves in the game before retrying.
+
+### Debug visualization in Play
+
+Open the gameplay console in a non-Shipping build. The modifier view runs independently of the chunk overlay. No terrain edit is registered by a preview.
+
+| Command | Result |
+| --- | --- |
+| `pwg.Debug.Modifiers 1` | Show loaded portions of registered modifiers and the legend. An empty registry has no outlines. |
+| `pwg.Debug.ModifierPreview DirtRoad 2000 0` | Preview a 20 m straight path centred on the terrain under the screen centre, pointing along world +X. |
+| `pwg.Debug.ModifierPreview RiverChannel 3000 180` | Preview a 30 m channel in the reverse direction. Use the authored direction for downhill checks. |
+| `pwg.Debug.ModifierPreview Foundation 800 30` | Test a rotated rectangle using the definition width. |
+| `pwg.Debug.ModifierFilter DirtRoad` | Restrict registered edits by definition. Omit the key to reset the filter. |
+| `pwg.Debug.ModifierPreview off` | Clear the proposal and keep the registered view. |
+| `pwg.Debug.Modifiers 0` | Hide the modifier view and discard the proposal. |
+
+**ModifierPreview** takes a library key, optional length in cm and optional yaw in degrees. The centre uses the camera's terrain collision hit, falling back to pawn XY when there is no hit on that manager. Its sample stays where it was created. Run again after moving. Sample paths use the two loaded endpoint elevations. Polygon examples use a rectangle. Boxes and circles use their preset dimensions. A missing terrain sample cancels the console example.
+
+For actual shapes, use **Get Terrain Debug Component → Show Modifier Preview** with the sampled **Request** from Prepare Spline Modifier. Set **Update** and pass the current modifier GUID to test a replacement. Inspect the returned decision. The overlay marks Allow, Review or Reject and lists site issues, overlaps and available measurements. Red path segments indicate failed fall or slope tests. Arrows show point order, independent of water flow. Resubmit when the proposed geometry or definition changes. Registry edits trigger another decision on the next refresh. Call **Clear Modifier Preview** when placement ends.
+
+Under **Terrain Debug Component → Debug Settings → Modifiers** choose definition or owner filters, layer visibility, colours, legend position, stroke width, vertical lift, contour spacing and work limits. Blueprint can also read and set Debug Settings. The view uses the component refresh interval, screen text scale and draw distance. White marks registered cores by default. Amber marks height blending, green foliage clearance, pink paint and snow or rock mask limits, and blue wetness. Coincident contours share one stroke. Hide the higher layer to see the next. Outlines approximate distance limits, not material opacity or water levels.
+
+The overlay projects sampled contours on loaded terrain. It does not force chunk loads. A limited view may simplify or omit geometry. Reduce draw distance, filter the registered set or increase the work budget to inspect dense regions. Long paths, tiny shapes and narrow features may need finer sampling.
+
+### Streaming and performance checks
+
+See [TM 12 measurements and reproduction](Documentation/Verification/TM_12.md) for the adjustable PIE route, live edits, collision accuracy and GPU captures. Use Show Modifier Preview during placement and commit once accepted. Full-resolution collision protects channel accuracy but can cause long game-thread stalls when edited chunks publish together. Wait for the affected chunks to finish refreshing before relying on physical traces.
+
 ## Biome atlas
 
 Select the terrain manager and open **Window → PWG Biome Atlas**. The map starts at 12 km across, centered on the manager, with world +Y up. Zoom to inspect smaller transitions or larger patterns. Hover for coordinates in metres, elevation relative to water, the top two biome weights and climate values. The weights of all eligible biomes sum to one. The two displayed values may sum to less.
@@ -57,7 +240,7 @@ On the manager, **Biomes → Surface Blend** controls the visual chunk grid. **C
 
 Call **Sample Surface Blend** on a loaded terrain chunk with world XY in centimetres. The result gives surface names, recipe indices, primary and secondary array slices and normalized weights. An empty result means no data at that point. Missing keys use the built fallback when available. Without one, missing contributions are omitted and the remaining weights are normalized. Different recipes can use the same texture slices. Persist names only.
 
-The worker samples the original height field independently of visual LOD. It stores four unsigned 16-bit indices, four byte weights and two climate bytes per point. Weights total 255 for a populated point. At the default size this costs 15,246 bytes per chunk plus the recipe table and allocation overhead. Chunk reuse clears the grid. Collision meshes skip it.
+The worker samples the generated height field independently of visual LOD. It stores four unsigned 16-bit indices, four byte weights and two climate bytes per point. Weights total 255 for a populated point. At the default size the base grid costs 15,246 bytes per chunk plus the recipe table and allocation overhead. Chunk reuse clears the grid. Collision meshes skip it.
 
 For material integration, use UV0 with +Y at the top. Fetch the four surrounding grid points without filtering the indices, multiply each weight by its corner's bilinear coefficient, merge by recipe index, keep the strongest contributors and normalize. The universal shader performs this lookup before applying definition-specific height blending and sharpness.
 

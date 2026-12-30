@@ -261,7 +261,7 @@ These functions are BlueprintCallable, with execution pins to control potentiall
 
 `bool TryEvaluateProceduralSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const`
 
-Evaluates the original procedural terrain at a position, regardless of whether a chunk exists. Uses the same seed, chunk-specific offsets, global normalization, height transformation and interpolation rules as regular generation. A 2 × 2 logical sampling window with one-sample padding evaluates 16 noise samples rather than an entire chunk.
+Evaluates the procedural terrain with registered height edits at a position, regardless of whether a chunk exists. Uses the same seed, chunk-specific offsets, global normalization, height transformation and interpolation rules as regular generation. A 2 × 2 logical sampling window with one-sample padding evaluates 16 noise samples rather than an entire chunk.
 
 ```cpp
 FTerrainSurfaceData Surface;
@@ -272,13 +272,15 @@ if (TerrainManager->TryEvaluateProceduralSurfaceData(FVector2D(5000000, 2500000)
 }
 ```
 
-Generation parameters and the height curve must be initialized. This evaluates the procedural baseline, not future persistent terrain modifications. Global normalization is required for parity with generated chunks.
+Generation parameters and the height curve must be initialized. Global normalization is required for parity with generated chunks.
+
+`TryEvaluateOriginalSurfaceData` takes the same arguments and ignores registered edits. Use it for foundation sampling or to compare against unmodified ground.
 
 ### TryGetOrEvaluateTerrainSurfaceData
 
 `bool TryGetOrEvaluateTerrainSurfaceData(const FVector2D& WorldLocation, FTerrainSurfaceData& OutSurfaceData) const`
 
-Attempts a loaded terrain query first. If it fails, evaluates the original procedural terrain. Useful when loaded status is irrelevant to the caller.
+Attempts a loaded terrain query first. If it fails, evaluates the procedural terrain with current edits. Useful when loaded status is irrelevant to the caller.
 
 ```cpp
 FTerrainSurfaceData Surface;
@@ -521,8 +523,9 @@ Examples assume `Map` is a valid padded noise map, `Curve` is an `FRichCurve`, a
 |---|---|
 | Inspect existing terrain | `TryGetTerrainSurfaceData` |
 | Obtain only elevation or slope | Individual loaded query |
-| Inspect original terrain anywhere | `TryEvaluateProceduralSurfaceData` |
-| Use loaded terrain if available, otherwise original terrain | `TryGetOrEvaluateTerrainSurfaceData` |
+| Inspect original terrain anywhere | `TryEvaluateOriginalSurfaceData` |
+| Inspect modified terrain anywhere | `TryEvaluateProceduralSurfaceData` |
+| Use loaded terrain if available, otherwise modified terrain | `TryGetOrEvaluateTerrainSurfaceData` |
 | Keep terrain available | Register a streaming source |
 | Wait for collision or visual geometry | Request readiness plus a suitable streaming source |
 | Exact physical contact | Query the active collision surface after readiness |
@@ -553,7 +556,7 @@ if (SourceID.IsValid())
 - Terrain coordinates assume a uniform, axis-aligned, world-origin grid. Arbitrarily rotating, scaling or moving the manager/chunks is not supported by the current conversion logic.
 - Strict priorities can starve lower-priority tasks. The time budget is soft; synchronous collision cooking and actor acquisition/recycling can exceed it. No performance measurements are claimed in this reference.
 - A streaming source must be updated explicitly to follow a moving owner. Actor ownership controls cleanup, not automatic position tracking. Readiness observations are separate and must be cancelled independently when no longer needed.
-- Procedural fallback currently evaluates the original terrain only. Persistent modifications, biome data, erosion, hydrology and resource distribution are not implemented by this API.
+- Procedural fallback includes committed height edits immediately. During local regeneration, loaded queries and existing collision use the previous surface until replacement. Check `IsHeightRefreshPending` on a chunk or wait for manager readiness. `GetCurrentLOD` reports its published visual level. Physical traces may differ between grid samples.
 - The scheduler, worker task dispatch, cache rebuilding and actor pooling are implementation internals. They are intentionally excluded from the gameplay API reference; their public native methods are not intended as general gameplay entry points.
 
 ---

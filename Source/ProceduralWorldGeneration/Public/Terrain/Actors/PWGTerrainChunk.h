@@ -8,6 +8,7 @@
 #include "Terrain/Geometry/PWGTerrainMeshData.h"
 #include "GameFramework/Actor.h"
 #include "Generation/PWGTerrainGenerationScheduler.h"
+#include "Generation/PWGTerrainGenerationTask.h"
 #include "Terrain/Streaming/PWGTerrainReadinessType.h"
 #include "Terrain/Surface/PWGTerrainSurfaceData.h"
 #include "Terrain/Surface/PWGTerrainType.h"
@@ -57,6 +58,9 @@ class PROCEDURALWORLDGENERATION_API APWGTerrainChunk : public AActor
 	friend class FPWGGrassLayersTest;
 	friend class APWGTerrainManager;
 	friend class FPWGEnvironmentQueryTest;
+	friend class FPWGHeightRefreshTest;
+	friend class FPWGFoliageMaskTest;
+	friend struct FPWGFoliageMask;
 	
 public:	
 
@@ -87,6 +91,22 @@ public:
 
 	const FPWGSurfaceGrid& GetSurfaceGrid() const { return SurfaceGrid; }
 
+	/** Loaded queries still use the published surface while replacement data is pending. */
+	UFUNCTION(BlueprintPure, Category="PWG|Terrain Modifiers")
+	bool IsHeightRefreshPending() const { return bHeightRefresh; }
+
+	/** True only while Chaos is preparing a replacement, before publication. */
+	UFUNCTION(BlueprintPure, Category="PWG|Collision")
+	bool IsCollisionCooking() const { return CookingBody != nullptr; }
+
+	/** Published body count and number replaced at the last collision publication. */
+	UFUNCTION(BlueprintPure, Category="PWG|Collision")
+	int32 GetCollisionTileCount() const { return bCollisionMeshGenerated ? 1 + ExtraCollisionTiles.Num() : 0; }
+
+	UFUNCTION(BlueprintPure, Category="PWG|Collision")
+	int32 GetLastCollisionTilesCooked() const { return LastCollisionTilesCooked; }
+
+	UFUNCTION(BlueprintPure, Category="PWG|Terrain Modifiers")
 	int32 GetCurrentLOD() const { return CurrentLOD; }
 	int32 GetDesiredLOD() const { return DesiredLOD; }
 	int32 GetRequestedLOD() const { return RequestedLOD; }
@@ -189,6 +209,20 @@ private:
 	void UpdateWater(const FTerrainMeshData& MeshData);
 
 	uint64 GenerationID = 0;
+	int32 StreamingLOD = INDEX_NONE;
+	bool bHeightRefresh = false;
+	bool bKeepCollision = false;
+	FTerrainTrackedNoiseMapPtr PendingHeights;
+	FTerrainTrackedMeshDataPtr PendingVisual;
+	FTerrainTrackedMeshDataPtr PendingCollision;
+	int32 PendingLOD = INDEX_NONE;
+
+	void BeginHeightRefresh(bool bSurfaceOnly);
+	void AdvanceHeightRefresh();
+	bool CanPublishHeightRefresh() const;
+	void PublishHeightRefresh();
+	void NotifyEditorRefresh();
+	const FNoiseMap& BuildMap() const { return PendingHeights ? PendingHeights->GetData() : NoiseMap; }
 	
 	int32 CurrentLOD = INDEX_NONE;
 	int32 DesiredLOD = INDEX_NONE;
@@ -218,6 +252,37 @@ private:
 	bool bCollisionRequired = false;
 	bool bCollisionDataRequested = false;
 	bool bCollisionMeshGenerated = false;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UProceduralMeshComponent>> StagedTiles;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UProceduralMeshComponent>> ExtraCollisionTiles;
+
+	FTerrainTrackedMeshDataPtr CookPayload;
+	TArray<int32> DirtyTiles;
+	int32 CookIndex = 0;
+	int32 LastCollisionTilesCooked = 0;
+	void CookNextTile();
+	void ScheduleNextTile();
+	uint64 PublicationReadyFrame = MAX_uint64;
+	void ClearExtraCollision();
+	void EnableCollisionTiles(ECollisionEnabled::Type Mode);
+	TObjectPtr<UProceduralMeshComponent>& PublishedTile(int32 Index)
+	{
+		return Index ? ExtraCollisionTiles[Index-1] : CollisionMesh;
+	}
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UBodySetup> CookingBody;
+
+	bool bCookReady = false;
+	FPWGTerrainGenerationScheduler::FCompletion CookCompletion;
+	void StartCollisionCook(FTerrainTrackedMeshDataPtr Payload);
+	void FinishCollisionCook(bool bSuccess, uint64 RequestID, UBodySetup* Body);
+	void PublishCollisionCook();
+	void CancelCollisionCook();
+	void ReleaseCookSlot();
 	
 	void InvalidateGenerationRequests();
 	

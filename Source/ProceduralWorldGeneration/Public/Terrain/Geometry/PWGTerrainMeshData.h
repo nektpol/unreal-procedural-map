@@ -11,6 +11,13 @@
 struct FNoiseMap;
 struct FPWGBiomeShading;
 
+struct FPWGCollisionTile
+{
+	TArray<FVector> Vertices;
+	TArray<int32> Indices;
+	bool Matches(const FProcMeshSection& Section) const;
+};
+
 USTRUCT(BlueprintType)
 struct PROCEDURALWORLDGENERATION_API FTerrainMeshData
 {
@@ -44,6 +51,8 @@ public:
 		);
 	
 	FPWGSurfaceGrid SurfaceGrid;
+	TArray<FPWGCollisionTile> CollisionTiles;
+	void PartitionCollision(int32 Axis);
 	void ApplyBiomeShading(const FPWGBiomeShading& Shading);
 	uint64 GetAllocatedBytes() const;
 	

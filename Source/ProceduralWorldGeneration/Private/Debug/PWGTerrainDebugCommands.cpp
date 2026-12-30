@@ -47,6 +47,8 @@ void FPWGTerrainDebugCommands::Register()
 	RegisterColorModeCommand();
 
 	RegisterInspectorCommands();
+	RegisterBoolCommand(TEXT("pwg.Debug.Modifiers"), TEXT("Toggle terrain modifier visualization independently of chunk debug."), &FTerrainDebugSettings::bShowModifiers);
+	RegisterModifierCommands();
 
 #endif
 }

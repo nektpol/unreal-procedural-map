@@ -2,7 +2,10 @@
 
 
 #include "Terrain/Actors/PWGTerrainChunk.h"
+#include "Terrain/Actors/PWGCollisionMeshComponent.h"
 #include "Terrain/Actors/PWGTerrainManager.h"
+#include "Terrain/Modifiers/PWGHeightEdits.h"
+#include "Terrain/Modifiers/PWGModifierRegistry.h"
 #include "Biomes/PWGBiomeSampler.h"
 #include "Terrain/Surface/PWGSurfaceLibrary.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
@@ -61,7 +64,7 @@ APWGTerrainChunk::APWGTerrainChunk()
 	WaterMesh->SetCastShadow(false);
 	WaterMesh->SetVisibleInRayTracing(false);
 
-	CollisionMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("CollisionMesh"));
+	CollisionMesh = CreateDefaultSubobject<UPWGCollisionMeshComponent>(TEXT("CollisionMesh"));
 	CollisionMesh->SetupAttachment(TerrainMesh);
 
 	CollisionMesh->SetVisibility(false);
@@ -104,7 +107,7 @@ void APWGTerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGe
 	SurfaceInstance = nullptr;
 	SurfaceGrid = {};
 	CurrentLOD = INDEX_NONE;
-	DesiredLOD = GenerationParameters.LevelOfDetail;
+	StreamingLOD = DesiredLOD = GenerationParameters.LevelOfDetail;
 
 	bCollisionRequired = false;
 	bCollisionMeshGenerated = false;
@@ -112,6 +115,7 @@ void APWGTerrainChunk::SetChunkParameters(const FChunkGenerationParameters& InGe
 
 void APWGTerrainChunk::GenerateChunk()
 {
+	if (bHeightRefresh) return;
 	if (!IsValid(TerrainMesh))
 	{
 		return;
@@ -162,6 +166,8 @@ void APWGTerrainChunk::GenerateNoiseMap()
 {
 	InvalidateGeneratedTextures(CurrentLOD);
 	NoiseMap = FNoiseMap::GenerateNoiseMap(GenerationParameters.MapChunkSize, GenerationParameters.MapChunkSize, GenerationParameters.NoiseGenerationParameters);
+	if (auto Apply = FPWGHeightEdits::Capture(Cast<APWGTerrainManager>(GetOwner()), GenerationParameters,
+		GetActorLocation(), FIntPoint::ZeroValue, GenerationParameters.MapChunkSize)) Apply(NoiseMap);
 }
 
 TArray<FPWGSurfaceContribution> APWGTerrainChunk::SampleSurfaceBlend(FVector2D WorldXY) const
@@ -230,6 +236,7 @@ void APWGTerrainChunk::ResetChunk()
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, ChunkCollisionMeshClear, ChunkCoordinate, GenerationParameters.CollisionLOD, 0);
 
 		CollisionMesh->ClearAllMeshSections();
+		ClearExtraCollision();
 	}
 
 	InvalidateGeneratedTextures(PreviousLOD);
@@ -794,9 +801,8 @@ bool APWGTerrainChunk::IsChunkVisible() const
 
 void APWGTerrainChunk::SetLOD(int32 NewLOD)
 {
-	const int32 ValidLOD = NewLOD == INDEX_NONE
-		? INDEX_NONE
-		: FMath::Clamp(NewLOD, 0, 6);
+	StreamingLOD = NewLOD == INDEX_NONE ? INDEX_NONE : FMath::Clamp(NewLOD, 0, 6);
+	const int32 ValidLOD = BuildMap().ResolveVisualLOD(StreamingLOD);
 
 	const bool bLODChanged = DesiredLOD != ValidLOD;
 
@@ -814,6 +820,7 @@ void APWGTerrainChunk::SetLOD(int32 NewLOD)
 	}
 
 	DesiredLOD = ValidLOD;
+	if (bHeightRefresh) return;
 
 	if (GenerationParameters.DrawType != ENoiseDrawType::Mesh)
 	{
@@ -855,6 +862,7 @@ bool APWGTerrainChunk::IsCollisionReady() const
 
 bool APWGTerrainChunk::IsReady(ETerrainReadinessType ReadinessType) const
 {
+	if (bHeightRefresh) return false;
 	switch (ReadinessType)
 	{
 	case ETerrainReadinessType::Noise:
@@ -967,6 +975,7 @@ void APWGTerrainChunk::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void APWGTerrainChunk::Destroyed()
 {
+	CancelCollisionCook();
 	// Editor-world destruction can happen without EndPlay.
 	if (RetainedTextureResource || CachedColoredTexture || CachedGrayscaleTexture)
 	{
@@ -1002,6 +1011,15 @@ void APWGTerrainChunk::RequestNoiseMap()
 						RequestID,
 						[Payload = MoveTemp(Payload)](APWGTerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
+							if (TargetChunk.bHeightRefresh)
+							{
+								TargetChunk.bNoiseMapRequested = false;
+								if (!Payload->GetData().IsValid()) return ETerrainRequestOutcome::InvalidGeneratedData;
+								TargetChunk.PendingHeights = MoveTemp(Payload);
+								TargetChunk.AdvanceHeightRefresh();
+								TargetChunk.NotifyEditorRefresh();
+								return ETerrainRequestOutcome::Applied;
+							}
 							const ETerrainRequestOutcome Outcome = TargetChunk.OnNoiseMapReceived(Payload->TakeData());
 
 							Payload.Reset();
@@ -1011,7 +1029,9 @@ void APWGTerrainChunk::RequestNoiseMap()
 						MoveTemp(Completion),
 						ProfilingContext);
 				},
-				ProfilingContext);
+				ProfilingContext, FPWGHeightEdits::Capture(Cast<APWGTerrainManager>(Chunk.GetOwner()), Chunk.GenerationParameters,
+					Chunk.GetActorLocation(), FIntPoint::ZeroValue, Chunk.GenerationParameters.MapChunkSize),
+				Chunk.bHeightRefresh ? Chunk.NoiseMap.CopySource() : FNoiseMap());
 		});
 }
 
@@ -1029,6 +1049,7 @@ ETerrainRequestOutcome APWGTerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap
 	SurfaceInstance = nullptr;
 	SurfaceGrid = {};
 	NoiseMap = MoveTemp(InNoiseMap);
+	DesiredLOD = NoiseMap.ResolveVisualLOD(StreamingLOD);
 
 	GenerateChunk();
 	
@@ -1042,7 +1063,7 @@ ETerrainRequestOutcome APWGTerrainChunk::OnNoiseMapReceived(FNoiseMap InNoiseMap
 
 void APWGTerrainChunk::RequestMeshData()
 {
-	if (RequestedLOD != INDEX_NONE || DesiredLOD == INDEX_NONE || CurrentLOD == DesiredLOD || !NoiseMap.IsValid())
+	if (RequestedLOD != INDEX_NONE || DesiredLOD == INDEX_NONE || (!bHeightRefresh && CurrentLOD == DesiredLOD) || !BuildMap().IsValid())
 	{
 		return;
 	}
@@ -1053,7 +1074,7 @@ void APWGTerrainChunk::RequestMeshData()
 		ETerrainGenerationTaskType::Mesh,
 		[](APWGTerrainChunk& Chunk, uint64 RequestID, FPWGTerrainGenerationScheduler::FCompletion Completion, FTerrainProfilingContext ProfilingContext)
 		{
-			if (Chunk.DesiredLOD == INDEX_NONE || Chunk.CurrentLOD == Chunk.DesiredLOD)
+			if (Chunk.DesiredLOD == INDEX_NONE || (!Chunk.bHeightRefresh && Chunk.CurrentLOD == Chunk.DesiredLOD))
 			{
 				Chunk.RequestedLOD = INDEX_NONE;
 
@@ -1070,19 +1091,23 @@ void APWGTerrainChunk::RequestMeshData()
 
 			TSharedPtr<const FPWGBiomeShading> Shading;
 			const auto* Manager = Cast<APWGTerrainManager>(Chunk.GetOwner());
-			const bool bBuildGrid = Manager && Manager->SurfaceLibrary && Manager->SurfaceBlend.CellsPerChunk > 0 && Chunk.SurfaceGrid.Cells == 0;
+			const bool bBuildGrid = Manager && Manager->SurfaceLibrary && Manager->SurfaceBlend.CellsPerChunk > 0 && (Chunk.bHeightRefresh || Chunk.SurfaceGrid.Cells == 0);
 			if (Manager && (Manager->BiomeTintStrength > 0.f || bBuildGrid))
 			{
 				auto Inputs = MakeShared<FPWGBiomeShading>(FPWGBiomeShading{
 					Manager->MakeBiomeSampler(), FVector2D(Chunk.GetActorLocation()),
 					Chunk.GenerationParameters.WaterLevel, Manager->BiomeTintStrength});
 				if (bBuildGrid)
+				{
 					Inputs->Surfaces = FPWGSurfacePlan::Capture(Manager->SurfaceLibrary.Get(), Inputs->Sampler.GetRules(), Manager->SurfaceBlend);
+					if (Manager->ModifierRegistry)
+						Manager->ModifierRegistry->CaptureSurfaceMasks(Inputs->Surfaces,Chunk.GetChunkBounds(),Manager->SurfaceBlend.MaskCellsPerChunk);
+				}
 				Shading = Inputs;
 			}
 
 			FPWGTerrainGenerationTask::RequestTrackedMeshData(
-				Chunk.NoiseMap,
+				Chunk.BuildMap(),
 				Chunk.GenerationParameters.GetScaledCellSize(),
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
 				Chunk.GenerationParameters.HeightCurve,
@@ -1095,6 +1120,14 @@ void APWGTerrainChunk::RequestMeshData()
 						RequestID,
 						[Payload = MoveTemp(Payload)](APWGTerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
+							if (TargetChunk.bHeightRefresh)
+							{
+								TargetChunk.PendingLOD = TargetChunk.RequestedLOD;
+								TargetChunk.RequestedLOD = INDEX_NONE;
+								TargetChunk.PendingVisual = MoveTemp(Payload);
+								TargetChunk.NotifyEditorRefresh();
+								return ETerrainRequestOutcome::Applied;
+							}
 							const ETerrainRequestOutcome Outcome = TargetChunk.OnMeshDataReceived(Payload->GetData());
 
 							Payload.Reset();
@@ -1188,22 +1221,23 @@ void APWGTerrainChunk::SetCollisionRequired(bool bRequired)
 
 	if (!bCollisionRequired)
 	{
-		CollisionMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		CancelCollisionCook();
+		EnableCollisionTiles(ECollisionEnabled::NoCollision);
 		return;
 	}
 
 	if (bCollisionMeshGenerated)
 	{
-		CollisionMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		EnableCollisionTiles(ECollisionEnabled::QueryAndPhysics);
 		return;
 	}
 
-	RequestCollisionData();
+	if (!bHeightRefresh) RequestCollisionData();
 }
 
 void APWGTerrainChunk::RequestCollisionData()
 {
-	if (!bCollisionRequired || bCollisionDataRequested || bCollisionMeshGenerated || !NoiseMap.IsValid())
+	if (!bCollisionRequired || bCollisionDataRequested || bCookReady || (!bHeightRefresh && bCollisionMeshGenerated) || !BuildMap().IsValid())
 	{
 		return;
 	}
@@ -1223,14 +1257,14 @@ void APWGTerrainChunk::RequestCollisionData()
 
 			const TWeakObjectPtr<APWGTerrainChunk> WeakThis(&Chunk);
 
-			ProfilingContext.LOD = Chunk.GenerationParameters.CollisionLOD;
+			ProfilingContext.LOD = Chunk.BuildMap().UsesDetailedCollision() ? 0 : Chunk.GenerationParameters.CollisionLOD;
 
 			FPWGTerrainGenerationTask::RequestTrackedMeshData(
-				Chunk.NoiseMap,
+				Chunk.BuildMap(),
 				Chunk.GenerationParameters.GetScaledCellSize(),
 				Chunk.GenerationParameters.GetScaledHeightMultiplier(),
 				Chunk.GenerationParameters.HeightCurve,
-				Chunk.GenerationParameters.CollisionLOD,
+				ProfilingContext.LOD,
 				[WeakThis, RequestID, ProfilingContext, Completion = MoveTemp(Completion)](FTerrainTrackedMeshDataPtr Payload) mutable
 				{
 					QueueCompletedGenerationResult(
@@ -1239,6 +1273,19 @@ void APWGTerrainChunk::RequestCollisionData()
 						RequestID,
 						[Payload = MoveTemp(Payload)](APWGTerrainChunk& TargetChunk) mutable -> ETerrainRequestOutcome
 						{
+							if (TargetChunk.GenerationParameters.bAsyncCollisionCooking && TargetChunk.GetWorld()->IsGameWorld() &&
+								TargetChunk.bCollisionRequired && !Payload->GetData().GetVertices().IsEmpty() && !Payload->GetData().GetTriangles().IsEmpty())
+							{
+								TargetChunk.StartCollisionCook(MoveTemp(Payload));
+								return ETerrainRequestOutcome::Applied;
+							}
+							if (TargetChunk.bHeightRefresh)
+							{
+								TargetChunk.bCollisionDataRequested = false;
+								TargetChunk.PendingCollision = MoveTemp(Payload);
+								TargetChunk.NotifyEditorRefresh();
+								return ETerrainRequestOutcome::Applied;
+							}
 							const ETerrainRequestOutcome Outcome = TargetChunk.OnCollisionDataReceived(Payload->GetData());
 
 							Payload.Reset();
@@ -1249,7 +1296,8 @@ void APWGTerrainChunk::RequestCollisionData()
 						ProfilingContext);
 				},
 				ProfilingContext,
-				true);
+				true, nullptr, Chunk.GenerationParameters.bAsyncCollisionCooking && Chunk.GetWorld()->IsGameWorld()
+					? Chunk.GenerationParameters.CollisionTilesPerAxis : 1);
 		},
 		GenerationParameters.CollisionLOD);
 }
@@ -1286,6 +1334,8 @@ ETerrainRequestOutcome APWGTerrainChunk::OnCollisionDataReceived(const FTerrainM
 		TRACE_CPUPROFILER_EVENT_SCOPE(PWG_CollisionCooking);
 		PWG_PROFILE_CHUNK_SCOPE(Profiler, CollisionCooking, ChunkCoordinate, GenerationParameters.CollisionLOD, 0);
 
+		ClearExtraCollision();
+		LastCollisionTilesCooked = 1;
 		CollisionMesh->CreateMeshSection(
 			0,
 			MeshData.GetVertices(),
@@ -1308,6 +1358,13 @@ void APWGTerrainChunk::InvalidateGenerationRequests()
 	PWG_PROFILE_CHUNK_SCOPE(GetTerrainProfiler(), ChunkRequestInvalidation, ChunkCoordinate, CurrentLOD, 0);
 
 	++GenerationID;
+	CancelCollisionCook();
+	PublicationReadyFrame = MAX_uint64;
+	bHeightRefresh = false;
+	PendingHeights.Reset();
+	PendingVisual.Reset();
+	PendingCollision.Reset();
+	PendingLOD = INDEX_NONE;
 
 	bNoiseMapRequested = false;
 	bCollisionDataRequested = false;
@@ -1373,6 +1430,18 @@ void APWGTerrainChunk::QueueCompletedGenerationResult(ETerrainGenerationTaskType
 		ProfilingContext.FinishRequest(ETerrainRequestOutcome::SchedulerUnavailable);
 		Completion();
 		return;
+	}
+
+	// Keep the scheduler's collision slot until Chaos completes or this generation is cancelled.
+	if (Type == ETerrainGenerationTaskType::Collision)
+	{
+		Completion = [WeakChunk, RequestID, Done = MoveTemp(Completion)]() mutable
+		{
+			auto* Target = WeakChunk.Get();
+			if (Target && Target->GenerationID == RequestID && Target->CookPayload && !Target->bCookReady)
+				Target->CookCompletion = MoveTemp(Done);
+			else if (Done) Done();
+		};
 	}
 
 	Scheduler->EnqueueCompletedResult(
@@ -1496,6 +1565,9 @@ void APWGTerrainChunk::BuildMemorySnapshot(FTerrainChunkMemoryData& OutMemoryDat
 	OutMemoryData.VisualMesh = GetProceduralMeshMemory(TerrainMesh);
 
 	OutMemoryData.CollisionMesh = GetProceduralMeshMemory(CollisionMesh);
+	for (auto* Tiles : { &ExtraCollisionTiles, &StagedTiles })
+		for (const auto& Tile : *Tiles)
+			if (Tile) OutMemoryData.CollisionMesh.Accumulate(GetProceduralMeshMemory(Tile));
 
 	CollectTextureMemory(OutMemoryData);
 }

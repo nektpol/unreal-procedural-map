@@ -67,6 +67,16 @@ struct FChunkGenerationParameters
 		meta = (ToolTip = "Allows collision meshes to be generated when the viewer or a streaming source requests collision."))
 	bool bGenerateCollision = true;
 
+	/** Stage Chaos triangle cooks on workers in game worlds. Editor previews remain synchronous.
+	 * The manager's Max Concurrent Collision Tasks also limits pending cooks. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(EditCondition="bGenerateCollision"))
+	bool bAsyncCollisionCooking = true;
+
+	/** Per-axis tile count for full-detail async collision. One keeps a single body.
+	 * Larger grids trade more components and initial cooks for smaller local updates. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Collision", meta=(EditCondition="bGenerateCollision && bAsyncCollisionCooking", ClampMin="1", ClampMax="8"))
+	int32 CollisionTilesPerAxis = 3;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Collision",
 		meta = (ClampMin = "0", ClampMax = "6",
 			ToolTip = "Mesh LOD used for collision, independent of the visual LOD. LOD 0 is the most detailed."))

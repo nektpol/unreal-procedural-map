@@ -31,6 +31,7 @@ private:
 	static void ExecuteColorModeCommand(const TArray<FString>& Args, UWorld* World);
 	
 	static void RegisterInspectorCommands();
+	static void RegisterModifierCommands();
 
 	static void ExecuteInspectorModeCommand(const TArray<FString>& Args, UWorld* World);
 

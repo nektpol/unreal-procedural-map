@@ -19,6 +19,7 @@ FTerrainMeshData::FTerrainMeshData(const FNoiseMap& NoiseMap, const float CellSi
 void FTerrainMeshData::GenerateMeshData(const FNoiseMap& NoiseMap, const float CellSize, const float HeightMultiplier, 
 	const FRichCurve& InHeightCurve, const int32 InLevelOfDetail)
 {
+	CollisionTiles.Reset();
 	SurfaceGrid = {};
 	Vertices.Reset();
 	Triangles.Reset();
@@ -212,7 +213,10 @@ void FTerrainMeshData::ApplyBiomeShading(const FPWGBiomeShading& Shading)
 
 uint64 FTerrainMeshData::GetAllocatedBytes() const
 {
-	return SurfaceGrid.GetAllocatedBytes() + static_cast<uint64>(Vertices.GetAllocatedSize())
+	uint64 TileBytes = CollisionTiles.GetAllocatedSize();
+	for (const auto& Tile : CollisionTiles)
+		TileBytes += Tile.Vertices.GetAllocatedSize() + Tile.Indices.GetAllocatedSize();
+	return TileBytes + SurfaceGrid.GetAllocatedBytes() + static_cast<uint64>(Vertices.GetAllocatedSize())
 		+ static_cast<uint64>(Triangles.GetAllocatedSize())
 		+ static_cast<uint64>(UVs.GetAllocatedSize())
 		+ static_cast<uint64>(BiomeUVs.GetAllocatedSize())

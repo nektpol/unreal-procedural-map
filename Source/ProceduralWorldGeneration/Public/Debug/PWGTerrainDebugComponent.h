@@ -8,6 +8,7 @@
 #include "Debug/PWGTerrainDebugSnapshot.h"
 #include "Debug/PWGTerrainDebugGenerationState.h"
 #include "Debug/PWGTerrainDebugCollisionState.h"
+#include "Terrain/Modifiers/PWGModifierRegistry.h"
 #include "PWGTerrainDebugComponent.generated.h"
 
 class APWGTerrainManager;
@@ -39,6 +40,17 @@ public:
 
 	const FTerrainDebugSnapshot& GetDebugSnapshot() const;
 
+	/** Display a placement decision without registering it. Resubmit when the proposed geometry changes. */
+	UFUNCTION(BlueprintCallable, Category="Terrain|Debug|Modifiers")
+	FPWGModifierDecision ShowModifierPreview(const FPWGModifierRequest& Request, bool bUpdate = false);
+
+	UFUNCTION(BlueprintCallable, Category="Terrain|Debug|Modifiers")
+	void ClearModifierPreview();
+
+	/** Number of grounded line segments at the last refresh. */
+	UFUNCTION(BlueprintPure, Category="Terrain|Debug|Modifiers")
+	int32 GetModifierDebugLineCount() const;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -55,6 +67,12 @@ private:
 	FTerrainDebugSnapshot DebugSnapshot;
 
 	void ApplyDebugSettings();
+
+	TSharedPtr<struct FPWGModifierDebugView> ModifierView;
+	FDelegateHandle ModifierDrawHandle;
+	void SyncModifierView(bool bEnable);
+	void RefreshModifierView();
+	void DrawModifierView(class UCanvas* Canvas, APlayerController* Controller);
 
 	void RefreshDebugSnapshot();
 

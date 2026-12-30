@@ -70,6 +70,8 @@ FPWGGrassBuild::FPWGGrassBuild(const FChunkGenerationParameters& Params, FIntPoi
 	const uint32 Seed = uint32(Params.NoiseGenerationParameters.Seed) + uint32(D.SeedOffset) + SeedSalt;
 	Settings = {Coord.X, Coord.Y, Seed, Params.GetChunkWorldSize(), D.Spacing, D.Density,
 		D.PatchSize, FloorHeight, D.MaximumHeight, D.MaxSlopeDegrees, D.MinScale, FMath::Max(D.MinScale, D.MaxScale)};
+	if (Manager)
+		FPWGFoliageMask::Capture(*Manager,FBox2D(Origin,Origin).ExpandBy(Settings.Size*.5),D,Masks);
 	if (Manager && (TintStrength > 0.f || bFilter))
 	{
 		Sampler.Emplace(Manager->MakeBiomeSampler());
@@ -104,10 +106,13 @@ void FPWGGrassBuild::Generate(const FPWGGrassSurface& Surface)
 	};
 	auto Emit = [&](uint32 Key, PWGGrass::Point P, double Yaw, double Scale, double Rank)
 	{
+		const FVector2D WorldXY = Origin + FVector2D(P.X,P.Y);
+		for (const auto& Mask : Masks)
+			if (Mask.Contains(WorldXY)) return;
 		const int32 Band = PWGGrass::Band(Rank, FarFraction, MediumFraction);
 		if (Sampler.IsSet())
 		{
-			const auto Sample = Sampler->Evaluate(Origin + FVector2D(P.X, P.Y), (float(P.Z) - WaterLevel) * .01f);
+			const auto Sample = Sampler->Evaluate(WorldXY, (float(P.Z) - WaterLevel) * .01f);
 			if (Sample.Dominant == INDEX_NONE && bFilter) return;
 			float Coverage = Sample.Dominant == INDEX_NONE ? 1.f : 0.f, Size = 1.f;
 			FLinearColor Delta = FLinearColor::Transparent;
