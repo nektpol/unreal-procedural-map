@@ -78,12 +78,14 @@ void APWGTerrainManager::BeginPlay()
 		return;
 	}
 	
+	// BeginPlay can precede possession. GetPawnLocation uses the manager as
+	// the initial streaming origin until the controller supplies a pawn.
+	PlayerController->OnPossessedPawnChanged.AddUniqueDynamic(this, &APWGTerrainManager::OnPossessedPawnChanged);
 	Pawn = PlayerController->GetPawn();
 	if (!IsValid(Pawn))
 	{
-		UE_LOG(ProceduralWorldGeneration, Warning, TEXT("APWGTerrainManager::BeginPlay - No valid pawn found"));
+		UE_LOG(ProceduralWorldGeneration, Verbose, TEXT("Streaming from terrain manager until pawn possession"));
 	}
-	PlayerController->OnPossessedPawnChanged.AddUniqueDynamic(this, &APWGTerrainManager::OnPossessedPawnChanged);
 	
 	GenerateTerrainChunks();
 }
